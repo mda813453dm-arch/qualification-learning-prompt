@@ -1,0 +1,53 @@
+name: Issue 5 v9211 isolated verification
+on:
+  push:
+    branches: [ci/issue5-v9211-verify]
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm exact candidate engine tree and isolated workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 40ddf50a755e164e8f5c311cdb84050e6e248c8c
+          test "$(git rev-parse 'HEAD:新システム開発/engine')" = 7b1b4803659ed3469db3166a540624c8e3d6dcb6
+          test "$(git ls-tree --name-only HEAD:.github/workflows)" = issue5-v9211-verify.yml
+          git diff --exit-code HEAD^ HEAD -- '新システム開発' master_prompt.txt ci
+          git rev-parse HEAD HEAD^ 'HEAD:新システム開発/engine'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Locked dependencies and full test suite
+        working-directory: '新システム開発/engine'
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm test
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container:
+      image: mcr.microsoft.com/playwright:v1.51.1-noble
+    needs: engine
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Run the repository's 375px mock-host browser regression
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund --prefix '新システム開発/engine'
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/qlp-browser" playwright@1.51.1
+          export PLAYWRIGHT_MODULE_PATH="$RUNNER_TEMP/qlp-browser/node_modules/playwright"
+          node '新システム開発/engine/test/widget-browser.mjs'
