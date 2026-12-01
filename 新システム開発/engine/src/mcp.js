@@ -8,6 +8,7 @@ import { INSTRUCTIONS } from './instructions.js';
 import { WIDGET_URI, WIDGET_MIME, WIDGET_VERSION, widgetHtml } from './widget-current.js';
 import { widgetHtml as stable205Html, WIDGET_URI as stable205Uri, WIDGET_VERSION as stable205Version } from './widget-v205.js';
 import { WIDGET_URI as STABLE_206_URI, WIDGET_VERSION as STABLE_206_VERSION, widgetHtml as stable206Html } from './widget-v206.js';
+import { WIDGET_URI as STABLE_211_URI, WIDGET_VERSION as STABLE_211_VERSION, widgetHtml as stable211Html } from './widget-v211.js';
 import { WIDGET_URI as STABLE_210_URI, WIDGET_VERSION as STABLE_210_VERSION, widgetHtml as stable210Html } from './widget-v210.js';
 import { WIDGET_URI as STABLE_209_URI, WIDGET_VERSION as STABLE_209_VERSION, widgetHtml as stable209Html } from './widget-v209.js';
 import { WIDGET_URI as STABLE_207_URI, WIDGET_VERSION as STABLE_207_VERSION, widgetHtml as stable207Html } from './widget-v207.js';
@@ -111,6 +112,7 @@ ACCEPTED_WIDGET_VERSIONS.push(STABLE_206_VERSION);
 ACCEPTED_WIDGET_VERSIONS.push(STABLE_207_VERSION);
 ACCEPTED_WIDGET_VERSIONS.push(STABLE_208_VERSION);
 ACCEPTED_WIDGET_VERSIONS.push(STABLE_209_VERSION);
+ACCEPTED_WIDGET_VERSIONS.push(STABLE_211_VERSION);
 ACCEPTED_WIDGET_VERSIONS.push(STABLE_210_VERSION);
 
 /** name, description, inputSchema, そのツールが呼ぶ API（method, path, body） */
@@ -776,6 +778,7 @@ LEGACY_WIDGET_URIS.push(STABLE_206_URI);
 LEGACY_WIDGET_URIS.push(STABLE_207_URI);
 LEGACY_WIDGET_URIS.push(STABLE_208_URI);
 LEGACY_WIDGET_URIS.push(STABLE_209_URI);
+LEGACY_WIDGET_URIS.push(STABLE_211_URI);
 LEGACY_WIDGET_URIS.push(STABLE_210_URI);
 const LEGACY_WIDGET_URI = LEGACY_WIDGET_URIS[0];
 const WIDGET_TOOLS = new Set(['importHandoff', 'attachPdfBatch', 'attachPdf', 'showDescriptiveActions', 'getDescriptiveActions', 'openDescriptiveQuestion', 'revealDescriptiveAnswer', 'startSession', 'nextQuestion', 'submitAnswer', 'showMenu', 'endStudy', 'startStudy', 'registerRemediationQuestion', 'registerConfirmationQuestion', 'restoreStudyView', 'openHandoffView', 'reopenMissingWidget']);
@@ -914,6 +917,7 @@ function legacyWidgetHtml(uri) {
   if (uri === stable205Uri) return stable205Html();
   if (uri === STABLE_206_URI) return stable206Html();
   if (uri === STABLE_209_URI) return stable209Html();
+  if (uri === STABLE_211_URI) return stable211Html();
   if (uri === STABLE_210_URI) return stable210Html();
   if (uri === STABLE_207_URI) return stable207Html();
   if (uri === STABLE_208_URI) return stable208Html();

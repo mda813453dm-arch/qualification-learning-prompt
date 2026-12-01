@@ -52,8 +52,16 @@ export function requestedDescriptive(text) {
   // 記述式と択一の両方を指定して問番号を書いたときは、推測でどちらかを出さずに一方の指定を求める
   if (/記述/.test(t) && /択一/.test(t) && /(?:問\s*\d|第\s*\d+\s*問)/.test(t))
     return { year: null, section: null, number: null, yearExplicit: false, formIssue: 'ambiguous' };
+  const descriptiveExplicit = /記述/.test(t);
+  if (descriptiveExplicit) {
+    // 同じ番号の言い換え（問21・第21問）は許し、小問の番号は大問と混ぜない。
+    const questionNumbers = new Set(Array.from(
+      t.matchAll(/(?:第\s*(\d+)\s*問|(?<!小)問\s*(\d+))/g), m => Number(m[1] || m[2])));
+    if (questionNumbers.size > 1)
+      return { year: null, section: null, number: null, yearExplicit: false, numberIssue: 'ambiguous' };
+  }
   // 問番号は数字を最後まで読む（「問210」を問21、「問221」を問22と読まない）
-  const q = /(?:第\s*(11|21|22)\s*問|問\s*(11|21|22)(?!\d))/.exec(t);
+  const q = /(?:第\s*(11|21|22)\s*問|(?<!小)問\s*(11|21|22)(?!\d))/.exec(t);
   if (!q) {
     // 「記述式」と書いて11・21・22以外の問番号を指定したとき（問210など）は、択一の出題に流さずに断る
     const other = /記述/.test(t) ? /(?:第\s*(\d+)\s*問|問\s*(\d+))/.exec(t) : null;
@@ -69,8 +77,12 @@ export function requestedDescriptive(text) {
   // 年度が書かれていないときだけ、最新の対応年度（2025）を使う
   const year = yearIssue ? null : distinct.length ? distinct[0] : 2025;
   const section = number === 11 ? '午前の部' : '午後の部';
-  if (t.includes('午前') && section !== '午前の部') return null;
-  if (t.includes('午後') && section !== '午後の部') return null;
+  if ((t.includes('午前') && section !== '午前の部') ||
+      (t.includes('午後') && section !== '午後の部')) {
+    return descriptiveExplicit
+      ? { year: null, section: null, number, yearExplicit, sectionIssue: 'conflict' }
+      : null; // 形式を明示しない従来の択一指定には干渉しない
+  }
   return { year, section, number, yearExplicit, ...(yearIssue ? { yearIssue } : {}) };
 }
 
