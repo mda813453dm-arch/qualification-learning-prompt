@@ -33,8 +33,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
-          git rev-parse 'HEAD:新システム開発/engine'
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "${{ matrix.ref }}"
+          git -c safe.directory="$GITHUB_WORKSPACE" rev-parse 'HEAD:新システム開発/engine'
           npm ci --ignore-scripts --no-audit --no-fund --prefix '新システム開発/engine'
           npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/qlp-browser" playwright@1.51.1
           export PLAYWRIGHT_MODULE_PATH="$RUNNER_TEMP/qlp-browser/node_modules/playwright"
