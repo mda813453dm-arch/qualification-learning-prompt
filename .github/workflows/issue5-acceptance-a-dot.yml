@@ -1,0 +1,69 @@
+name: Issue 5 A isolated verification
+on:
+  push:
+    branches: [ci/issue5-acceptance-a-dot-20261204]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.51.1-noble
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      BROWSER_NAME: ${{ matrix.browser }}
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run A acceptance and negative controls
+        shell: bash
+        working-directory: 新システム開発/engine
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/playwright" playwright@1.51.1
+          export PLAYWRIGHT_MODULE_PATH="$RUNNER_TEMP/playwright/node_modules/playwright"
+          script='test/.issue5-ci-acceptance-a.mjs'
+          for tail in 0 2500; do
+            for mode in label keyboard; do
+              HOST_TAIL="$tail" SELECT_MODE="$mode" node "$script"
+            done
+          done
+          for control in retained invisible padding; do
+            case "$control" in
+              retained) expected='A1 old question retained' ;;
+              invisible) expected='A2 grade not visible' ;;
+              padding) expected='A3 excess padding' ;;
+            esac
+            log="$RUNNER_TEMP/negative-$control.json"
+            if HOST_TAIL=2500 NEGATIVE_CONTROL="$control" node "$script" > "$log"; then
+              echo "Unexpected success: $control"
+              exit 1
+            fi
+            cat "$log"
+            node -e 'const fs=require("node:fs");const o=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(o.ok===true||o.error!==process.argv[2]) process.exit(1)' "$log" "$expected"
+          done
+          echo "4 normal and 3 negative-control cases passed for $BROWSER_NAME"
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run unchanged engine suite
+        working-directory: 新システム開発/engine
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
