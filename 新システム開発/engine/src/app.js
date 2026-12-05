@@ -11,6 +11,7 @@
  *   PARSER_VERSION 受け付ける分解結果の版（既定 0.8.2。パーサーの PARSER_VERSION と合わせる）
  */
 import { CATALOG } from './catalog.js';
+import { confirmationLevel } from './confirmation-level.js';
 import { legacyLandSectionFromArchivedFileName } from './land-surveyor-archive.js';
 import { readFolderReferenceDocuments } from './folder-intake.js';
 import { FIXED_UI_CHOICES } from './fixed-ui.js';
@@ -2290,6 +2291,27 @@ async function route(request, env, url, now) {
     return json(200, await redisplayView(env, id, state, now));
   }
 
+  // AI作成前に現在の学習枠と出題枠を照合する。別IDへの読み替えや再開、登録は行わない。
+  if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'confirmation' && parts[4] === 'context' && parts.length === 5) {
+    const id = parts[2];
+    const state = await loadSession(env, id, now);
+    const check = state.confirmation;
+    if (state.itemMode !== 'check' || state.remediation?.required || !check || check.count >= 3) {
+      throw new HttpError(409, 'CONFIRMATION_NOT_ACTIVE');
+    }
+    const cat = Object.values(CATALOG).find(c => c.qualificationId === state.qualificationId);
+    const fieldName = cat?.fields?.[check.fieldId];
+    if (!fieldName) throw new HttpError(409, 'CONFIRMATION_NOT_ACTIVE');
+    if (check.challenge?.id) return json(200, { status: 'confirmation_already_registered',
+      sessionId: id, fieldName, position: check.count + 1, total: 3 });
+    return json(200, { status: 'confirmation_context', sessionId: id, fieldName, fieldId: check.fieldId,
+      qualificationId: state.qualificationId, qualificationName: cat.name,
+      formatHint: cat.overview?.find(([label]) => /^(問題形式|出題形式)$/.test(label))?.[1] ?? null,
+      position: check.count + 1, total: 3,
+      ...(check.contextRef ? { contextRef: check.contextRef } : {}),
+      ...confirmationLevel(state.history, check) });
+  }
+
   // 通常の確認問題は、3問の位置と正答をセッションに固定する。AIは問題を作るが、進行と採点はエンジンが行う。
   if (method === 'POST' && parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'confirmation' && parts[4] === 'register' && parts.length === 5) {
     const b = (await body(request).catch(() => ({}))) ?? {};
@@ -2304,6 +2326,12 @@ async function route(request, env, url, now) {
     const fieldOrder = studyFieldOrder(state, cat);
     const fieldIndex = fieldOrder.indexOf(check.fieldId) + 1;
     const journey = { fieldIndex, fieldTotal: fieldOrder.length, fieldNames: fieldOrder.map((fid) => cat.fields[fid]) };
+    if (b.position !== undefined || b.fieldId !== undefined || b.contextRef !== undefined) {
+      if (b.position !== check.count + 1 || b.fieldId !== check.fieldId ||
+          b.contextRef !== check.contextRef || state.itemMode !== 'check' || state.remediation?.required) {
+        throw new HttpError(409, 'CONFIRMATION_CONTEXT_MISMATCH');
+      }
+    }
     if (check.challenge?.id) return json(200, { status: 'confirmation_question', sessionId: id,
       challengeId: check.challenge.id, question: check.challenge.question, choices: check.challenge.choices,
       prepared: check.challenge.prepared === true, position: check.count + 1, total: 3, fieldName, journey, repeated: true });
@@ -2664,7 +2692,7 @@ async function route(request, env, url, now) {
     if (lessonRef && !pendingSameField) await env.STORE.put(lessonRefKey(lessonRef), JSON.stringify({ sessionId: id, fieldId: fid, createdAt: now }), { expirationTtl: SESSION_TTL_S });
     await saveSession(env, id, { ...state, focusField: null, set, itemMode: mode,
       pendingLessonRef: lessonRef, publishedLesson: null, publishedExplanation: null,
-      confirmation: mode === 'check' ? (existingCheck ?? { fieldId: fid, count: 0, correct: 0, challenge: null }) : null }, now);
+      confirmation: mode === 'check' ? (existingCheck ?? { fieldId: fid, count: 0, correct: 0, challenge: null, contextRef: crypto.randomUUID() }) : null }, now);
     return json(200, { status: 'item', sessionId: id, fieldName: cat.fields[fid], mode,
       ...(lessonRef ? { lessonRef } : {}),
       journey: { fieldIndex: studyFieldOrder(state, cat).indexOf(fid) + 1, fieldTotal: studyFieldOrder(state, cat).length, fieldNames: studyFieldOrder(state, cat).map((fid) => cat.fields[fid]) } });
