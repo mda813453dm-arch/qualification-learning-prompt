@@ -104,3 +104,31 @@ test('同一分野に戻った場合でも前の出題枠から遅れて届く�
   assert.equal((await call('registerConfirmationQuestion',{...args,contextRef:first.contextRef})).structuredContent.error,'CONFIRMATION_CONTEXT_MISMATCH');
   assert.equal((await call('registerConfirmationQuestion',{...args,contextRef:second.contextRef}))._meta.qlp.status,'confirmation_question');
 });
+
+test('旧形式と正規の資格IDで同じ分野の確認問題を表示・採点できる', async()=>{
+  for(const qualificationId of ['surveyor','q063']){
+    const {call,id,fieldName}=await setup('check',{qualificationId,history:trials(strong)});
+    const ctx=(await call('getConfirmationContext',{sessionId:id})).structuredContent;
+    assert.equal(ctx.status,'confirmation_context',JSON.stringify(ctx));
+    assert.equal(ctx.qualificationId,'q063');
+    assert.equal(ctx.fieldName,fieldName);
+    assert.equal(ctx.level,'応用');
+    const common={sessionId:id,position:ctx.position,contextRef:ctx.contextRef,...q};
+    assert.equal((await call('registerConfirmationQuestion',{...common,fieldId:'s1'})).structuredContent.error,'CONFIRMATION_CONTEXT_MISMATCH');
+    const view=(await call('registerConfirmationQuestion',{...common,fieldId:ctx.fieldId}))._meta.qlp;
+    assert.equal(view.status,'confirmation_question'); assert.equal(view.correctAnswer,undefined);
+    const answer=(await call('answerConfirmationQuestion',{sessionId:id,challengeId:view.challengeId,selected:'2'})).structuredContent;
+    assert.equal(answer.correct,true); assert.equal(answer.position,1);
+  }
+});
+
+test('未知の資格IDや現資格にない分野の確認問題は作らない', async()=>{
+  for(const mod of [{qualificationId:'unknown-qualification'},{qualificationId:'constructor'},
+    {confirmation:{fieldId:'not-a-survey-field',count:0,correct:0,challenge:null}},
+    {confirmation:{fieldId:'constructor',count:0,correct:0,challenge:null}}]){
+    const {call,id,env,key}=await setup('check',mod);
+    const before=await env.STORE.get(key);
+    assert.equal((await call('getConfirmationContext',{sessionId:id})).structuredContent.error,'CONFIRMATION_NOT_ACTIVE');
+    assert.equal(await env.STORE.get(key),before);
+  }
+});

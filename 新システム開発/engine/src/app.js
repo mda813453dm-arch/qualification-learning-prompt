@@ -2299,13 +2299,13 @@ async function route(request, env, url, now) {
     if (state.itemMode !== 'check' || state.remediation?.required || !check || check.count >= 3) {
       throw new HttpError(409, 'CONFIRMATION_NOT_ACTIVE');
     }
-    const cat = Object.values(CATALOG).find(c => c.qualificationId === state.qualificationId);
+    const cat = catalogFor(state.qualificationId);
     const fieldName = cat?.fields?.[check.fieldId];
-    if (!fieldName) throw new HttpError(409, 'CONFIRMATION_NOT_ACTIVE');
+    if (typeof fieldName !== 'string' || !fieldName) throw new HttpError(409, 'CONFIRMATION_NOT_ACTIVE');
     if (check.challenge?.id) return json(200, { status: 'confirmation_already_registered',
       sessionId: id, fieldName, position: check.count + 1, total: 3 });
     return json(200, { status: 'confirmation_context', sessionId: id, fieldName, fieldId: check.fieldId,
-      qualificationId: state.qualificationId, qualificationName: cat.name,
+      qualificationId: cat.qualificationId, qualificationName: cat.name,
       formatHint: cat.overview?.find(([label]) => /^(問題形式|出題形式)$/.test(label))?.[1] ?? null,
       position: check.count + 1, total: 3,
       ...(check.contextRef ? { contextRef: check.contextRef } : {}),
