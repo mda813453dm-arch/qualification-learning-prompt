@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -29,9 +29,11 @@ jobs:
         run: |
           set -euo pipefail
           ref=ec31376be3fbf93418b348670441164491a27b95
-          test "$(git rev-parse HEAD^)" = "$ref"
+          git_repo=(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE")
+          test "$("${git_repo[@]}" rev-parse HEAD^)" = "26ce4b1a8c7fc6a7fb5a80db580ee4c93f6f2710"
+          test "$("${git_repo[@]}" rev-parse HEAD^^)" = "$ref"
           mkdir -p "$RUNNER_TEMP/v211"
-          git archive "$ref" | tar -x -C "$RUNNER_TEMP/v211"
+          "${git_repo[@]}" archive "$ref" | tar -x -C "$RUNNER_TEMP/v211"
           cd '新システム開発/engine'
           export BASELINE_MCP="$RUNNER_TEMP/v211/新システム開発/engine/src/mcp.js"
           export WIDGET_HTML_OUT="$RUNNER_TEMP/a-only.html"
