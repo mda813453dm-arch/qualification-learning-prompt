@@ -297,8 +297,7 @@ test('学習枠の二重縦スクロールを廃止して自然高さにし、�
   assert.match(html, /app\.classList\.add\('study-viewport'\)/);
   assert.doesNotMatch(html, /#app\.study-viewport\{height:clamp/);
   assert.doesNotMatch(html, /latest\.scrollIntoView\(/, 'iframeからホスト側のチャットスクロールを動かさない');
-  // v205: 会話は動かさず、操作後の新しい内容の先頭を、操作時に見えていた位置へ置く。
-  assert.match(html, /function scrollUp\(noMark\)\{\n    if \(!app \|\| typeof app\.querySelector !== 'function'\) return;\n[^\n]*\n    qlpPlaceAtView\(\);/);
+  // 画面位置の動作は test/.issue5-ci-acceptance-a.mjs で実際の採点と次問を通して検査する。
   const place = html.slice(html.indexOf('function qlpPlaceAtView('), html.indexOf('var latestFocusTurn = 0;'));
   assert.match(place, /Date\.now\(\) - qlpUserActionAt > 60000\) return;/, '操作していない更新では位置を変えない');
   assert.match(place, /old-screen/, '古い枠は余白を外す');

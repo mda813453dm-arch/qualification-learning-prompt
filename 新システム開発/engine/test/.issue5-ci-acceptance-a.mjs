@@ -324,6 +324,7 @@ try {
   if(out.control==='invisible') await ui.locator('.stem:has-text("■採点")').evaluate(el=>{
     el.style.transform='translateY(-10000px)';
   });
+  if(out.control==='host-jump') await page.evaluate(()=>{ window.scrollBy(0,-180); });
   out.grade={latest:await markerVisible('.latest'), summary:await markerVisible('.stem:has-text("■採点")')};
   await measureParts('gradeStable');
   const gradeText = await ui.locator('.stem:has-text("■採点")').innerText();
@@ -333,6 +334,12 @@ try {
     && !(await ui.locator('#app').innerText()).includes('長文問題の画面位置テスト');
   out.acceptance.gradeVisible=out.grade.latest.visible && out.grade.summary.visible && gradeText.includes('正解');
   const pre=out.parts.beforeAnswer, post=out.parts.gradeStable;
+  // With more conversation below the widget, natural height changes cannot
+  // clamp scrollY. This tests actual host position instead of a function signature.
+  if(tail>0){
+    out.acceptance.gradeScroll={ before:pre.outer.y, after:post.outer.y };
+    assert(Math.abs(pre.outer.y-post.outer.y)<=2,'A4 host jumped on grading');
+  }
   // 独立の幾何測定。採点直前の親画面で枠上端が隠れた量を使う。
   // DOM由来のマーカー位置は余白抜き。通常時16pxの見やすさ用間隔＋丸め2pxを許容。
   const minimum=Math.max(post.inr.base, Math.ceil(-pre.outer.frameTop-(post.inr.latest-post.inr.pad)));
@@ -353,6 +360,10 @@ try {
   out.nextLatency=Date.now()-t1;
   await page.waitForTimeout(380);
   out.next={latest:await markerVisible('.latest'), heading:await markerVisible('h2'),focus:await ui.locator('.latest').evaluate(el=>el.ownerDocument.activeElement===el)};
+  if(tail>0){
+    out.acceptance.nextScroll={ before:out.nextPointer.after, after:await page.evaluate(()=>Math.round(scrollY)) };
+    assert(Math.abs(out.acceptance.nextScroll.before-out.acceptance.nextScroll.after)<=2,'A4 host jumped on next question');
+  }
   if (out.parts?.gradeStable && out.parts?.beforeAnswer) {
     const q=out.parts.beforeAnswer, g=out.parts.gradeStable;
     const minimumPad=Math.ceil(Math.max(0, g.inr.pad-(g.outer.frameTop+g.inr.latest)));
