@@ -240,12 +240,13 @@ async function releaseChatStudy(env, learnerId, studyId) {
   }
 }
 
-async function loadSession(env, id, now) {
+async function loadSession(env, id, now, validate) {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, 'SESSION_NOT_FOUND');
   const v = await env.STORE.get(sesKey(id), 'json');
   const lastInteractionAt = v?.lastInteractionAt ?? v?.savedAt;
   if (!v || !Number.isFinite(lastInteractionAt) || now - lastInteractionAt >= SESSION_MS)
     throw new HttpError(404, 'SESSION_NOT_FOUND', '学習画面の操作が60分間なかったためセッションが終了しました。新しい学習画面を開いてください。');
+  if (validate) await validate(v.state);
   // Only explicit user actions reset the idle timer. GET snapshots/restore and
   // automated library polling must never keep an abandoned session alive.
   if (env.QLP_USER_ACTION && now > lastInteractionAt)
@@ -384,10 +385,11 @@ export function learnerIdCandidates(given, text) {
 const HANDOFF_HINT = '引継ぎデータから引継ぎIDを読めなかった。前回の終了時に表示された引継ぎデータの「引継ぎID：」の行を含めて、handoff にそのまま入れて呼び直す。';
 
 /** 引継ぎIDで残した学習の記録から、新しいセッションを作る（無ければ null）。 */
-async function sessionFromLearner(env, lid, now) {
+async function sessionFromLearner(env, lid, now, validate) {
   const saved = await env.STORE.get(learnerStateKey(lid), 'json');
   if (!saved) return null;
   const state = resumed(saved);
+  if (validate) await validate(state);
   const id = crypto.randomUUID();
   await saveSession(env, id, state, now);
   await env.STORE.put(lastSessionKey(lid), id, { expirationTtl: SESSION_TTL_S });
@@ -466,8 +468,9 @@ async function startDirectStudy(env, state, now) {
 const NOT_SUPPORTED_HINT = 'この資格の過去問は、まだエンジンで扱えません。利用者に、公式の過去問PDFを添付してもらうか、AIが作った練習問題と明示して進めるかを選んでもらってください。';
 
 /** 新しい学習者のセッションを作り、過去問の取り込みを始める（startSession と同じ）。 */
-async function createSession(env, { qualificationId, learnerId, plan, sources }, now) {
+async function createSession(env, { qualificationId, learnerId, plan, sources }, now, validate) {
   const state = newState({ qualificationId, learnerId, plan: plan ?? {}, now });
+  if (validate) await validate(state);
   const overviewOnly = Object.values(CATALOG).some((c) => c.qualificationId === qualificationId && c.overviewOnly);
   const checked = overviewOnly ? [] : checkSources((await catalogSources(env, qualificationId)) ?? sources, qualificationId, learnerId);
   if (!overviewOnly) {
@@ -486,6 +489,12 @@ function descriptiveRequestError(requested) {
   if (requested?.formIssue)
     return new HttpError(422, 'QUESTION_FORM_AMBIGUOUS',
       '記述式と択一の両方が指定されています。どちらか一方を指定してください（例：「2025年度 午後の部 択一の問21」または「2025年度 午後の部 記述式 第21問」）。推測では出題しません。');
+  if (requested?.sectionIssue)
+    return new HttpError(422, 'DESCRIPTIVE_SECTION_CONFLICT',
+      '試験区分と記述式の問番号が一致しません。午前は第11問、午後は第21問・第22問です。区分と問番号を一組だけ指定してください。推測では出題しません。');
+  if (requested?.numberIssue === 'ambiguous')
+    return new HttpError(422, 'DESCRIPTIVE_NUMBER_AMBIGUOUS',
+      '記述式の問番号が複数あります。第11問、第21問、第22問のうち一つだけ指定してください。推測では出題しません。');
   // 記述式は午前の部 第11問・午後の部 第21問／第22問だけ。ほかの問番号を別の問に置き換えない
   if (requested?.numberIssue)
     return new HttpError(422, 'DESCRIPTIVE_NUMBER_UNSUPPORTED',
@@ -501,7 +510,7 @@ function descriptiveRequestError(requested) {
   return new HttpError(422, 'DESCRIPTIVE_QUESTION_UNSUPPORTED');
 }
 /** 記述式は択一120問と別系統で出題する。公式問題原本をSHAで検証する。 */
-async function openDescriptive(env, id, state, now, requested) {
+async function validateDescriptiveOpen(env, state, requested) {
   if (state.qualificationId !== 'land_surveyor' || (requested?.qualificationId != null && catalogQid(requested.qualificationId) !== state.qualificationId))
     throw new HttpError(409, 'QUALIFICATION_MISMATCH');
   if (state.plan?.questionPreference === 'multiple_choice')
@@ -511,6 +520,11 @@ async function openDescriptive(env, id, state, now, requested) {
   const spec = descriptiveSpec(requested.year, requested.section, requested.number, catalogFor(state.qualificationId)?.officialPdfPins);
   if (!spec) throw descriptiveRequestError(requested);
   if (!env.PARSER_URL) throw new HttpError(503, 'DESCRIPTIVE_PARSER_UNAVAILABLE');
+  return spec;
+}
+
+async function openDescriptive(env, id, state, now, requested, checkedSpec) {
+  const spec = checkedSpec ?? await validateDescriptiveOpen(env, state, requested);
   let bytes;
   try {
     bytes = await withStoredSources(env.STORE, env.fetchPdf ?? defaultFetchPdf)(spec.url);
@@ -551,29 +565,31 @@ async function openDescriptive(env, id, state, now, requested) {
 const lastSessionKey = (lid) => `lrnsess/${lid}`;
 const NO_SESSION_HINT = '出題用のセッションがまだありません。startSession を learnerId（引継ぎID）と sources を付けて1回だけ呼び、返った sessionId を nextQuestion と submitAnswer に使ってください。';
 
-async function resolveSession(env, id, now) {
+async function resolveSession(env, id, now, validate, { liveOnly = false } = {}) {
   try {
-    return { id, state: await loadSession(env, id, now) };
+    return { id, state: await loadSession(env, id, now, validate) };
   } catch (e) {
+    if (validate && (!(e instanceof HttpError) || e.status !== 404)) throw e;
     let lid = validLearnerId(id);
     if (!lid && /^[0-9a-f-]{36}$/.test(id)) lid = (await env.STORE.get(studyKey(id), 'json'))?.learnerId ?? null;
     const sid = lid ? await env.STORE.get(lastSessionKey(lid)) : null;
     if (sid) {
       try {
-        return { id: sid, state: await loadSession(env, sid, now) };
-      } catch {
+        return { id: sid, state: await loadSession(env, sid, now, validate) };
+      } catch (e) {
+        if (validate && (!(e instanceof HttpError) || e.status !== 404)) throw e;
         // 期限切れ：下で引継ぎIDの記録から作り直す
       }
     }
-    if (lid) {
+    if (lid && !liveOnly) {
       // セッションが切れていても、引継ぎIDの記録から続ける（AIに作り直させない）
-      const restored = await sessionFromLearner(env, lid, now);
+      const restored = await sessionFromLearner(env, lid, now, validate);
       if (restored) return restored;
       // まだ取り込みを始めていない学習者：学習の開始で決めた資格がエンジンの資格なら、ここで始める
       const studyId = await env.STORE.get(lastStudyKey(lid));
       const study = studyId ? await env.STORE.get(studyKey(studyId), 'json') : null;
       const qid = catalogIdByName(study?.qualificationName);
-      if (qid) return createSession(env, { qualificationId: qid, learnerId: lid }, now);
+      if (qid) return createSession(env, { qualificationId: qid, learnerId: lid }, now, validate);
     }
     throw new HttpError(404, 'SESSION_NOT_FOUND', NO_SESSION_HINT);
   }
@@ -2073,26 +2089,36 @@ async function route(request, env, url, now) {
 
   // 記述式の独立経路。自動採点・正答PDFの結合・択一履歴の変更を行わない。
   if (parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'descriptive' && parts.length >= 4) {
-    const { id, state } = await resolveSession(env, parts[2], now);
-    await gateUse(env, state.learnerId, now);
     if (method === 'POST' && parts.length === 4) {
       const b = (await body(request)) ?? {};
-      return json(200, await openDescriptive(env, id, state, now,
-        { year: b.year, section: b.section, number: b.number, qualificationId: b.qualificationId }));
+      const requested = { year: b.year, section: b.section, number: b.number, qualificationId: b.qualificationId };
+      let spec;
+      const { id, state } = await resolveSession(env, parts[2], now, async (candidate) => {
+        const currentChat = await readChatStudy(env, hostChatKey(request));
+        if (currentChat?.active && currentChat.qualificationId !== candidate.qualificationId)
+          throw new HttpError(409, 'STUDY_ACTIVE_OTHER_QUALIFICATION', activeStudyHint);
+        await gateUse(env, candidate.learnerId, now);
+        spec = await validateDescriptiveOpen(env, candidate, requested);
+      });
+      return json(200, await openDescriptive(env, id, state, now, requested, spec));
     }
-    // ユーザーが旧問題画面を押した際、採点や進行の変更なしで最新問を検証する。
-    // restoreStudyView は「学習開始済み」でないと記述式を返さないため、この専用照合を使う。
+    // 旧表示の照合は現在の有効な学習枠だけ。引継ぎからの再開や新規作成はしない。
     if (method === 'GET' && parts[4] === 'status' && parts.length === 5) {
+      const { id, state } = await resolveSession(env, parts[2], now, async (candidate) => {
+        await gateUse(env, candidate.learnerId, now);
+      }, { liveOnly: true });
       const cur = state.descriptiveCurrent;
       const expected = url.searchParams.get('questionId');
-      const shownAt = Number(url.searchParams.get('shownAt'));
-      if (!cur || !expected || cur.questionId !== expected ||
-          !Number.isFinite(shownAt) || shownAt !== Number(cur.shownAt))
+      const shownAt = url.searchParams.get('shownAt');
+      if (!cur || !expected || cur.questionId !== expected || !shownAt?.trim() ||
+          !Number.isFinite(Number(shownAt)) || Number(shownAt) !== Number(cur.shownAt))
         throw new HttpError(409, 'DESCRIPTIVE_ACTIONS_STALE');
       return json(200, { status: 'descriptiveCurrentVerified', sessionId: id,
         questionId: cur.questionId, shownAt: cur.shownAt,
         revealed: !!cur.revealedAt });
     }
+    const { id, state } = await resolveSession(env, parts[2], now);
+    await gateUse(env, state.learnerId, now);
     if (method === 'POST' && parts[4] === 'reveal' && parts.length === 5) {
       const cur = state.descriptiveCurrent;
       if (!cur) throw new HttpError(409, 'DESCRIPTIVE_NOT_OPEN');
@@ -2198,34 +2224,39 @@ async function route(request, env, url, now) {
 
   if (method === 'POST' && parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'next' && parts.length === 4) {
     const b = await body(request).catch(() => ({}));
-    const { id, state } = await resolveSession(env, parts[2], now);
-    const currentChat = await readChatStudy(env, hostChatKey(request));
-    if (currentChat?.active && currentChat.qualificationId !== state.qualificationId)
-      throw new HttpError(409, 'STUDY_ACTIVE_OTHER_QUALIFICATION', activeStudyHint);
-    if (b?.qualificationId != null && catalogQid(b.qualificationId) !== state.qualificationId)
-      throw new HttpError(409, 'QUALIFICATION_MISMATCH');
-    await gateUse(env, state.learnerId, now);
-    const want = typeof b?.question === 'string' && b.question.trim() ? b.question.trim().slice(0, 80) : state.directRequested ?? null;
-    const chosenFieldName = typeof b?.fieldName === 'string' ? b.fieldName : null;
-    const requestedTopic = typeof b?.topic === 'string' ? b.topic.normalize('NFKC').trim() : null;
-    if (b?.clearTopic != null && typeof b.clearTopic !== 'boolean')
-      throw new HttpError(400, 'TOPIC_CLEAR_INVALID');
-    const clearTopic = b?.clearTopic === true;
-    if (requestedTopic != null &&
-        (requestedTopic.length < 2 || requestedTopic.length > 80 || /[<>\r\n]/.test(requestedTopic)))
-      throw new HttpError(400, 'TOPIC_INVALID');
-    const chosenFieldCat = Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId);
-    const selectedFieldId = chosenFieldName == null ? null : Object.entries(chosenFieldCat?.fields ?? {})
-      .find(([, name]) => name === chosenFieldName)?.[0];
-    if (chosenFieldName != null && (!selectedFieldId || !studyFieldOrder(state, chosenFieldCat).includes(selectedFieldId)))
-      throw new HttpError(400, 'FIELD_INVALID');
-    if ((selectedFieldId && want) || (requestedTopic && (selectedFieldId || want || clearTopic)) ||
-        (selectedFieldId && clearTopic))
-      throw new HttpError(400, 'FIELD_QUESTION_CONFLICT');
-    // 出題できない記述式の指定は、学習開始記録・開始時刻を作る前に断る（Issue #5）
-    const descWanted = state.qualificationId === 'land_surveyor' ? requestedDescriptive(want) : null;
-    if (descWanted && !descriptiveSpec(descWanted.year, descWanted.section, descWanted.number, catalogFor(state.qualificationId)?.officialPdfPins))
-      throw descriptiveRequestError(descWanted);
+    // 誤指定は、既存セッションのタイマー更新・引継ぎの復元・新規作成より前に検証する。
+    let input;
+    const { id, state } = await resolveSession(env, parts[2], now, async (state) => {
+      const currentChat = await readChatStudy(env, hostChatKey(request));
+      if (currentChat?.active && currentChat.qualificationId !== state.qualificationId)
+        throw new HttpError(409, 'STUDY_ACTIVE_OTHER_QUALIFICATION', activeStudyHint);
+      if (b?.qualificationId != null && catalogQid(b.qualificationId) !== state.qualificationId)
+        throw new HttpError(409, 'QUALIFICATION_MISMATCH');
+      await gateUse(env, state.learnerId, now);
+      const want = typeof b?.question === 'string' && b.question.trim() ? b.question.trim().slice(0, 80) : state.directRequested ?? null;
+      const chosenFieldName = typeof b?.fieldName === 'string' ? b.fieldName : null;
+      const requestedTopic = typeof b?.topic === 'string' ? b.topic.normalize('NFKC').trim() : null;
+      if (b?.clearTopic != null && typeof b.clearTopic !== 'boolean')
+        throw new HttpError(400, 'TOPIC_CLEAR_INVALID');
+      const clearTopic = b?.clearTopic === true;
+      if (requestedTopic != null &&
+          (requestedTopic.length < 2 || requestedTopic.length > 80 || /[<>\r\n]/.test(requestedTopic)))
+        throw new HttpError(400, 'TOPIC_INVALID');
+      const chosenFieldCat = Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId);
+      const selectedFieldId = chosenFieldName == null ? null : Object.entries(chosenFieldCat?.fields ?? {})
+        .find(([, name]) => name === chosenFieldName)?.[0];
+      if (chosenFieldName != null && (!selectedFieldId || !studyFieldOrder(state, chosenFieldCat).includes(selectedFieldId)))
+        throw new HttpError(400, 'FIELD_INVALID');
+      if ((selectedFieldId && want) || (requestedTopic && (selectedFieldId || want || clearTopic)) ||
+          (selectedFieldId && clearTopic))
+        throw new HttpError(400, 'FIELD_QUESTION_CONFLICT');
+      // 出題できない記述式の指定は、学習開始記録・開始時刻を作る前に断る（Issue #5）
+      const descWanted = state.qualificationId === 'land_surveyor' ? requestedDescriptive(want) : null;
+      if (descWanted && !descriptiveSpec(descWanted.year, descWanted.section, descWanted.number, catalogFor(state.qualificationId)?.officialPdfPins))
+        throw descriptiveRequestError(descWanted);
+      input = { want, selectedFieldId, requestedTopic, clearTopic, descWanted };
+    });
+    const { want, selectedFieldId, requestedTopic, clearTopic, descWanted } = input;
     if (isExactQuestionRequest(want)) {
       const directStudyId = await startDirectStudy(env, state, now);
       await activateChatStudy(env, state.learnerId, state.qualificationId, directStudyId);
@@ -2245,8 +2276,7 @@ async function route(request, env, url, now) {
         ...(cur.explanationMarkdown ? { explanationMarkdown: cur.explanationMarkdown, answerSummary: cur.answerSummary ?? [] } : {}),
         notice: 'AI参考解説の続きです。現在の問題専用の操作パネルです。' });
     }
-    const desc = state.qualificationId === 'land_surveyor' ? requestedDescriptive(want) : null;
-    if (desc) return json(200, await openDescriptive(env, id, state, now, desc));
+    if (descWanted) return json(200, await openDescriptive(env, id, state, now, descWanted));
     if (want?.includes('択一式に戻る') && state.descriptiveCurrent) {
       // This is an explicit user choice, not a silent fallback from descriptive.
       const updated = updatePlan({ ...state, descriptiveCurrent: null },

@@ -52,11 +52,23 @@ export function requestedDescriptive(text) {
   // 記述式と択一の両方を指定して問番号を書いたときは、推測でどちらかを出さずに一方の指定を求める
   if (/記述/.test(t) && /択一/.test(t) && /(?:問\s*\d|第\s*\d+\s*問)/.test(t))
     return { year: null, section: null, number: null, yearExplicit: false, formIssue: 'ambiguous' };
+  const descriptiveExplicit = /記述/.test(t);
+  const questionText = t.replace(/小\s*問\s*\d+|小\s*第\s*\d+\s*問/g, ' ');
+  if (descriptiveExplicit) {
+    // 大問だけを比較し、同じ番号の言い換えは許す。「問21・22」も複数指定。
+    const questionNumbers = new Set(Array.from(
+      questionText.matchAll(/(?:第\s*(\d+)\s*問|問\s*(\d+))/g), m => Number(m[1] || m[2])));
+    for (const group of questionText.matchAll(/(?:問\s*\d+|第\s*\d+\s*問)((?:\s*(?:、|,|・|\/|か|または|と|及び|～|~|‐|－|-)\s*\d+(?!\d)(?!\s*(?:年|年度|月|日|点|%|％)))+)/g)) {
+      for (const part of group[1].matchAll(/\d+/g)) questionNumbers.add(Number(part[0]));
+    }
+    if (questionNumbers.size > 1)
+      return { year: null, section: null, number: null, yearExplicit: false, numberIssue: 'ambiguous' };
+  }
   // 問番号は数字を最後まで読む（「問210」を問21、「問221」を問22と読まない）
-  const q = /(?:第\s*(11|21|22)\s*問|問\s*(11|21|22)(?!\d))/.exec(t);
+  const q = /(?:第\s*(11|21|22)\s*問|問\s*(11|21|22)(?!\d))/.exec(questionText);
   if (!q) {
     // 「記述式」と書いて11・21・22以外の問番号を指定したとき（問210など）は、択一の出題に流さずに断る
-    const other = /記述/.test(t) ? /(?:第\s*(\d+)\s*問|問\s*(\d+))/.exec(t) : null;
+    const other = /記述/.test(t) ? /(?:第\s*(\d+)\s*問|問\s*(\d+))/.exec(questionText) : null;
     return other ? { year: null, section: null, number: Number(other[1] || other[2]), yearExplicit: false, numberIssue: 'unsupported' } : null;
   }
   const number = Number(q[1] || q[2]);
@@ -69,8 +81,12 @@ export function requestedDescriptive(text) {
   // 年度が書かれていないときだけ、最新の対応年度（2025）を使う
   const year = yearIssue ? null : distinct.length ? distinct[0] : 2025;
   const section = number === 11 ? '午前の部' : '午後の部';
-  if (t.includes('午前') && section !== '午前の部') return null;
-  if (t.includes('午後') && section !== '午後の部') return null;
+  if ((t.includes('午前') && section !== '午前の部') ||
+      (t.includes('午後') && section !== '午後の部')) {
+    return descriptiveExplicit
+      ? { year: null, section: null, number, yearExplicit, sectionIssue: 'conflict' }
+      : null; // 形式を明示しない従来の択一指定には干渉しない
+  }
   return { year, section, number, yearExplicit, ...(yearIssue ? { yearIssue } : {}) };
 }
 
