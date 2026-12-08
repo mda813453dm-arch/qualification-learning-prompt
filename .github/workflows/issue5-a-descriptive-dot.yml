@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -46,7 +46,16 @@ jobs:
         run: |
           set -euo pipefail
           git_repo=(git -c "safe.directory=$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE")
-          test "$("${git_repo[@]}" rev-parse HEAD^)" = b76227a9929a653d3f6e3e140fcb64310daa508a
+          integrated=1ee1cd95ea4dfdaad8a2bb38df5d60e81a3cdb3e
+          test "$("${git_repo[@]}" rev-list --parents --max-count=1 HEAD)" = "$("${git_repo[@]}" rev-parse HEAD) $integrated"
+          test "$("${git_repo[@]}" rev-parse "${integrated}^")" = b76227a9929a653d3f6e3e140fcb64310daa508a
+          "${git_repo[@]}" diff --no-renames --name-only -z "$integrated" HEAD > "$RUNNER_TEMP/issue5-changes"
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              .github/workflows/issue5-a-descriptive-dot.yml|'新システム開発/engine/test/issue5-descriptive/browser.mjs'|'新システム開発/engine/test/issue5-descriptive/offline.mjs') ;;
+              *) echo "Unexpected change in CI-only follow-up: $file"; exit 1 ;;
+            esac
+          done < "$RUNNER_TEMP/issue5-changes"
           mkdir -p "$RUNNER_TEMP/v211"
           "${git_repo[@]}" archive ec31376be3fbf93418b348670441164491a27b95 | tar -x -C "$RUNNER_TEMP/v211"
           cd '新システム開発/engine'
@@ -76,8 +85,6 @@ jobs:
             fi
             node -e 'const fs=require("node:fs");const o=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(o.ok!==false||o.error!==process.argv[2])process.exit(1)' "$log" "$expected"
           done
-          export ISSUE5_OFFICIAL_FIXTURE="$RUNNER_TEMP/001450011.pdf"
-          curl --fail --silent --show-error --location --max-time 40 --retry 1 --retry-max-time 80 --output "$ISSUE5_OFFICIAL_FIXTURE" https://www.moj.go.jp/content/001450011.pdf
-          # The offline harness verifies the SHA before the parser can read this PDF.
           case "$BROWSER_NAME" in chromium) export ENGINE=Chromium ;; webkit) export ENGINE=WebKit ;; esac
-          node test/issue5-descriptive/browser.mjs
+          # Pinned-PDF cases are run separately against a verified copy, never fetched by CI.
+          ISSUE5_PDF_COVERAGE=no-pdf node test/issue5-descriptive/browser.mjs

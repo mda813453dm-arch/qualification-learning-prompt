@@ -21,6 +21,12 @@ const cases=[
  ['menu',null,{year:2023,number:22,section:'午後の部'}], */
  ['explicit','２０２５年度 午後の部 記述式 第２１問',{year:2025,number:21,section:'午後の部'}],
 ];
+const coverage=process.env.ISSUE5_PDF_COVERAGE || 'all';
+assert.ok(['all','no-pdf','pinned-pdf'].includes(coverage),'Unknown PDF coverage mode');
+assert.ok([undefined,'Chromium','WebKit'].includes(process.env.ENGINE),'Unknown browser');
+const usesPdf=key=>key==='morning21'||key==='explicit';
+const selected=cases.filter(([key])=>coverage==='all'||usesPdf(key)===(coverage==='pinned-pdf'));
+assert.equal(selected.length,{all:9,'no-pdf':7,'pinned-pdf':2}[coverage]);
 const overview={name:'土地家屋調査士',qualificationId:'land_surveyor',title:'土地家屋調査士',fields:Object.values(CATALOG.land_surveyor.fields)};
 let fails=0,passes=0;
 for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
@@ -28,13 +34,13 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
  const executablePath=name==='WebKit'?process.env.WEBKIT_EXECUTABLE:process.env.CHROMIUM_EXECUTABLE;
  const browser=await engine.launch({headless:true,...(executablePath?{executablePath}:{})});
  try{
- for(const mode of ['first','resume']) for(const [key,topic,expect] of cases){
+ for(const mode of ['first','resume']) for(const [key,topic,expect] of selected){
   const context=await browser.newContext({viewport:{width:375,height:670},isMobile:true,hasTouch:true});
   const page=await context.newPage();page.setDefaultTimeout(3500);
   const errors=[], unexpected=[];
   page.on('pageerror',e=>errors.push(e.message));
   await context.route('**/*',route=>{unexpected.push(route.request().url());return route.abort()});
-  const env=await fixture(mode), before=new Map(env.STORE.map), writes=env.STORE.writes;
+  const env=await fixture(mode,{allowPdf:usesPdf(key)}), before=new Map(env.STORE.map), writes=env.STORE.writes;
   const html=(await env.rpc('resources/read',{uri})).result.contents[0].text;
   const result=mode==='first'?{status:'needPlan',planReady:true,learnerId:L,sessionId:S,overview,plan:{fields:overview.fields}}:{status:'resumeReady',learnerId:L,sessionId:S,qualificationName:overview.name,answeredCount:3,fields:overview.fields,startMode:'descriptive'};
   const rpcErrors=[];
@@ -101,7 +107,7 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
     assert.deepEqual(calls.map(x=>x[0]),mode==='first'?['saveStudyPlan','startStudy','openDescriptiveQuestion']:['startStudy','openDescriptiveQuestion']);
     const {year,section,number}=calls.at(-1)[1];assert.deepEqual({year,section,number},expect);
    }
-   if(key==='morning21'||key==='explicit'){
+   if(usesPdf(key)){
     await ui.getByText('第21問 テスト用の組版',{exact:false}).first().waitFor();
     assert.deepEqual(env.stats(),[1,1]);
     const saved=await env.STORE.get('lrnstate/'+L,'json');
@@ -117,4 +123,6 @@ for(const [name,engine] of [['Chromium',chromium],['WebKit',webkit]]){
  }
  }finally{await browser.close();}
 }
-console.log({passes,fails});if(fails)process.exitCode=1;
+const expected=selected.length*2*(process.env.ENGINE?1:2);
+console.log({coverage,passes,fails,expected});
+if(fails||passes!==expected)process.exitCode=1;

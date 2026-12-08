@@ -6,19 +6,27 @@ import {pathToFileURL} from 'node:url';
 import {MemoryStore,sha256Hex} from '../../src/store.js';
 export const S='11111111-2222-4333-8444-555555555555', L='testlearn2', T=1792826400000;
 export const uri='ui://qlp/question-v9212.html',oldUri='ui://qlp/question-v211.html';
-const realPdf=await readFile(process.env.ISSUE5_OFFICIAL_FIXTURE || new URL('./fixtures/001450011.pdf',import.meta.url));
 const sha='928c94f3d183788302bf7f9b7e70fb4d3ef40762761fa5e3d3f261a913920a6c';
-assert.equal(await sha256Hex(realPdf),sha);
+let officialPdfPromise;
+async function loadOfficialPdf(){
+ officialPdfPromise ??= (async()=>{
+  const bytes=await readFile(process.env.ISSUE5_OFFICIAL_FIXTURE || new URL('./fixtures/001450011.pdf',import.meta.url));
+  assert.equal(await sha256Hex(bytes),sha,'Official PDF digest mismatch');
+  return bytes;
+ })();
+ return officialPdfPromise;
+}
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQZ0AAAAASUVORK5CYII=';
-export async function fixture(mode='first'){
+export async function fixture(mode='first',{allowPdf=true}={}){
+ const realPdf=allowPdf?await loadOfficialPdf():null;
  const STORE=new MemoryStore();
  const history=mode==='resume'?{'old-question':{correct:true}}:{};
  const st={learnerId:L,qualificationId:'land_surveyor',history,plan:{startMode:mode==='resume'?'descriptive':'standard'}, ...(mode==='resume'?{resumePending:true}:{})};
  await STORE.put('ses/'+S,JSON.stringify({savedAt:T-1000,state:st}));await STORE.put('lrnstate/'+L,JSON.stringify(st));await STORE.put('lrnsess/'+L,S);
  let fetches=0,parses=0;
  const env={STORE,API_TOKEN:'test-token',clock:()=>T,PARSER_URL:'https://parser.example',
-  fetchPdf:async url=>{assert.equal(String(url),'https://www.moj.go.jp/content/001450011.pdf');fetches++;return realPdf;},
-  parserFetch:async (u,o)=>{assert.equal(String(u),'https://parser.example/v1/descriptive');parses++;const x=JSON.parse(o.body);
+  fetchPdf:async url=>{assert.equal(String(url),'https://www.moj.go.jp/content/001450011.pdf');fetches++;assert.ok(allowPdf,'Unexpected PDF fetch in no-PDF coverage');return realPdf;},
+  parserFetch:async (u,o)=>{assert.equal(String(u),'https://parser.example/v1/descriptive');parses++;assert.ok(allowPdf,'Unexpected parser call in no-PDF coverage');const x=JSON.parse(o.body);
   assert.deepEqual([x.year,x.section,x.number,x.pdf.sha256],[2025,'午後の部',21,sha]);
   assert.equal(await sha256Hex(Buffer.from(x.pdf.base64,'base64')),sha);
   return Response.json({kind:'descriptive',status:'ready',year:x.year,section:x.section,number:x.number,
