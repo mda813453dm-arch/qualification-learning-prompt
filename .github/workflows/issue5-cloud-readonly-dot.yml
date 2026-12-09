@@ -1,0 +1,38 @@
+name: Issue 5 Cloud Run read-only preflight
+on:
+  push:
+    branches: [ci/issue5-cloud-readonly-dot-20261209]
+    paths: [.github/workflows/issue5-cloud-readonly-dot.yml]
+permissions: {}
+jobs:
+  preflight:
+    if: github.run_attempt == 1 && github.event.before == '93a0db237b4a19ed40d5a7fe5586a7dd76049c31' && github.repository == 'mda813453dm-arch/qualification-learning-prompt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check project and existing production traffic without changes
+        shell: bash
+        env:
+          QLP_CI_CLOUD_AUTH: ${{ secrets.GCP_SA_KEY }}
+          CLOUDSDK_CORE_DISABLE_PROMPTS: '1'
+        run: |
+          set +x
+          set -euo pipefail
+          die() { printf '::error::%s\n' "$1"; exit 1; }
+          command -v gcloud >/dev/null || die 'gcloud is not installed on the runner'
+          command -v jq >/dev/null || die 'jq is not installed on the runner'
+          [[ -n "${QLP_CI_CLOUD_AUTH:-}" ]] || die 'Cloud authentication is unavailable for this branch'
+          temp="$(mktemp -d)"
+          trap 'rm -rf -- "$temp"' EXIT
+          umask 077
+          export CLOUDSDK_CONFIG="$temp/config"
+          printf '%s' "$QLP_CI_CLOUD_AUTH" > "$temp/key.json"
+          unset QLP_CI_CLOUD_AUTH
+          gcloud auth activate-service-account --quiet --key-file="$temp/key.json" >/dev/null 2>&1 || die 'Cloud authentication failed'
+          rm -f -- "$temp/key.json"
+          project="$(gcloud projects describe qualification-learning --format='value(projectNumber)' 2>/dev/null)" || die 'Project lookup failed'
+          [[ "$project" == '774945236720' ]] || die 'Unexpected project'
+          printf '%s\n' 'Authentication and expected project confirmed'
+          gcloud run services describe qlp-engine --project=qualification-learning --region=asia-northeast1 --format='json(status.traffic)' > "$temp/traffic.json" 2>/dev/null || die 'Cloud Run traffic lookup failed'
+          jq -e '(.status.traffic // [] | map(select((.percent // 0) > 0))) as $t | (($t | length) == 1 and $t[0].revisionName == "qlp-engine-v211-b9075eb1f1" and $t[0].percent == 100)' "$temp/traffic.json" >/dev/null || die 'Observed production traffic does not match expected v211 at 100%; stop'
+          printf '%s\n' 'Production traffic: expected v211 at 100% (read-only)'
