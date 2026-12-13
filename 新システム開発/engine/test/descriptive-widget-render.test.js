@@ -76,16 +76,19 @@ test('自由入力の確定後は元の学習計画ではなく開始確認専�
   assert.match(source,/id="wishEdit"/,'元の希望を保持したまま修正できる');
 });
 
-test('土地家屋調査士は開始区分が不明でも択一式3択に直行しない',()=>{
+test('土地家屋調査士は計画の決定後に形式選択の画面を出さない',()=>{
   const start=script.indexOf('  function itemStart(r, learner, choice){');
   const end=script.indexOf('  // 項目開始A（U07）',start);
   const source=script.slice(start,end);
   assert.match(source,/r\.qualificationId === 'land_surveyor'/);
-  assert.match(source,/id="landDescStart"/);
-  assert.match(source,/id="landMcStart"/);
-  assert.ok(source.indexOf('if (landSurveyor)') < source.lastIndexOf('startMultipleChoice();'),
-    '明示的に択一を選ぶまで一般の解説・確認・実践3択を出さない');
+  assert.doesNotMatch(source,/landDescStart/,'計画の決定後に記述式を選ぶ画面は出さない');
+  assert.doesNotMatch(source,/landMcStart/,'計画の決定後に択一式を選ぶ画面は出さない');
+  assert.doesNotMatch(source,/開始する問題形式/,'計画の決定後に形式選択の画面は出さない');
+  assert.match(source,/effectivePlanFormat\(draftPlan\(\)/,'計画で決めた形式で開始する');
+  assert.match(source,/planFormat\.questionPreference === 'descriptive'/,'記述のみの計画は記述式へ進む');
+  assert.match(source,/descriptiveScopeNumber\(chosenField\)/,'記述式の分野を選んだ場合は分野で振り分ける');
   assert.match(source,/showDescriptiveMenu\(2025\)/);
+  assert.ok(source.lastIndexOf('startMultipleChoice();') > 0,'択一式・ミックスの計画は択一式から始める');
 });
 
 test('解説Markdownを安全にHTML化し、関数電卓の式を失わない',()=>{

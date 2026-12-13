@@ -277,7 +277,7 @@ export const REMEDIATION_BANK = {
 
 export function widgetHtml() {
   return `<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ja"><head><style id="qlp-v205-focus">#app.is-old{padding-top:4px!important}</style><meta name="qlp-focus-v205" content="place-new-content-at-viewed-position-after-user-action"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;--fg:#1a1a1a;--sub:#555;--line:#ddd;--bg:#fff;--ok:#0a7d32;--ng:#c62828;--btn:#f4f4f4;--acc:#1557b0;--accbg:#eaf2fd}
 @media (prefers-color-scheme:dark){:root{--fg:#eee;--sub:#aaa;--line:#444;--bg:#1e1e1e;--btn:#2a2a2a;--acc:#8ab4f8;--accbg:#22304a;--ok:#79e6a0;--ng:#ff9696}}
@@ -559,13 +559,48 @@ a{color:inherit}
     return '';
   }
   function bindFigures(){ app.querySelectorAll('.fig-open').forEach(function(b){ b.onclick = function(){
+    // Issue #5 図の案4・案5: 図を開く直前に見える範囲を測り直す。IntersectionObserverの
+    // 値はスクロール直後だと古いことがあるため、ここで文書座標の上端と高さを同期して
+    // 求め直し、qlpVisibleTop / qlpActionVisibleTop へ反映させる。
+    try {
+      var _fr = (typeof app !== 'undefined' && app && app.getBoundingClientRect) ? app.getBoundingClientRect() : null;
+      var _sy = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : 0;
+      var _vh = (typeof window !== 'undefined' && typeof window.innerHeight === 'number') ? window.innerHeight : 0;
+      if (_fr && _vh > 0) {
+        var _topInView = Math.max(0, Math.round(_fr.top));
+        qlpVisibleTopInView = _topInView;
+        qlpVisibleHeight = Math.max(0, Math.min(_vh, Math.round(_fr.bottom)) - _topInView);
+        qlpVisibleTop = Math.max(0, Math.round(_sy + _topInView));
+        qlpActionVisibleTop = qlpVisibleTop;
+      }
+    } catch (e) {}
     var overlay = document.createElement('div'); overlay.className = 'fig-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-label', b.getAttribute('aria-label'));
     overlay.innerHTML = '<div class="fig-controls"><button type="button" data-close>閉じる</button><button type="button" data-minus aria-label="縮小">−</button><button type="button" data-plus aria-label="拡大">＋</button></div><div class="fig-scroll"><img alt="拡大した公式の問題の図" src="' + esc(b.getAttribute('data-figure')) + '"></div>';
     document.body.appendChild(overlay); var img = overlay.querySelector('img'), scroll = overlay.querySelector('.fig-scroll'), scale = 2;
+  // Issue #5: .fig-overlay is position:fixed, so style.top is a
+  // viewport coordinate, not a document coordinate. The document
+  // coordinate (window.scrollY + the #app top) does not track the
+  // slice the host actually shows: on a phone the frame can be
+  // scrolled by the host page and by the #app scroll container
+  // while window.scrollY and the #app top stay at 0, which put
+  // the overlay above the visible range. Anchor the overlay to
+  // the tapped figure itself, which is visible at tap time, so
+  // it always overlaps the visible range. Fall back to the
+  // app's visible top when the figure rect is unavailable.
+  try {
+    var _figTop = null;
+    try { var _figRect = b.getBoundingClientRect(); if (_figRect && isFinite(_figRect.top)) _figTop = _figRect.top; } catch (e2) {}
+    var _fvt = (_figTop !== null) ? Math.max(0, Math.round(_figTop)) : ((typeof qlpVisibleTopInView === 'number' && qlpVisibleTopInView >= 0) ? qlpVisibleTopInView : 0);
+    var _fvh = window.innerHeight - _fvt;
+    if (!(_fvh > 0)) _fvh = window.innerHeight;
+    overlay.style.top = Math.max(0, Math.round(_fvt)) + 'px';
+    overlay.style.bottom = 'auto';
+    overlay.style.height = Math.max(240, Math.round(_fvh)) + 'px';
+  } catch (e) {}
     // モーダルを開いた直後は必ず図の左上を表示。親ページのスクロール位置を引き継がない。
     overlay.scrollTop = 0; scroll.scrollTop = 0; scroll.scrollLeft = 0;
     function resize(){ img.style.width = Math.round(scroll.clientWidth * scale) + 'px'; scroll.scrollTop = 0; scroll.scrollLeft = 0; }
-    img.addEventListener('load', function(){ scroll.scrollTop = 0; scroll.scrollLeft = 0; });
+    img.addEventListener('load', function(){ scroll.scrollTop = 0; scroll.scrollLeft = 0; setTimeout(function(){ scroll.scrollTop = 0; scroll.scrollLeft = 0; }, 120); });
     resize(); overlay.querySelector('[data-close]').onclick = function(){ overlay.remove(); };
     overlay.querySelector('[data-plus]').onclick = function(){ scale = Math.min(6, scale + 1); resize(); };
     overlay.querySelector('[data-minus]').onclick = function(){ scale = Math.max(1, scale - 1); resize(); };
@@ -1377,8 +1412,8 @@ a{color:inherit}
     if (data.status === 'diagIntro') { diagIntro(data.diag, data.question); return; }
     if (data.status === 'diagResult') { diagResultScreen(data); return; }
     if (data.status === 'resumeReady') {
-      // The learner keeps the previous plan and answer history. Target choice is
-      // a new user action, never automatic on a background restore.
+      // The learner keeps the previous plan and answer history.
+      // Tapping "resume" is the user action, so resume directly from the pending question.
       studyLid = data.learnerId || studyLid;
       var count = Number(data.answeredCount) || 0;
       var wrong = Number(data.wrongCount) || 0;
@@ -1411,8 +1446,10 @@ a{color:inherit}
             studyLid = started.learnerId || data.learnerId;
             if (started.startMode === 'descriptive' && chosen.mode === 'auto') {
               currentStudyId = resumedStudyId; saveIds();
+              var resumeNumbers = descriptivePlanNumbers(typeof fields !== 'undefined' ? fields : []);
+              if (resumeNumbers.length === 1) { openDescriptiveByNumber(resumeNumbers[0], 2025); return; }
               studyField = '午後の部（土地・建物の記述）';
-              showDescriptiveMenu(2025);
+              descriptiveMenuAllowedNumbers = resumeNumbers; showDescriptiveMenu(2025, null, null);
               return;
             }
           }
@@ -1467,14 +1504,19 @@ a{color:inherit}
             throw new Error('RESUME_QUESTION_UNAVAILABLE');
           render(next);
         } catch(e) {
-          openScope('続きの学習を取得できませんでした。記録を保持しています。同じ選択肢から再試行できます。');
+          // Issue #5 案1: 再開の開始呼び出しが失敗しても、サーバ側のスナップショットが
+          // 生きていればその画面を復元する。復元できた場合はその画面を表示し、復元でき
+          // なかった場合だけ従来のエラー画面を出す。成功経路は変えない。
+          let qlpResumeRestored = false;
+          try { qlpResumeRestored = await restoreFromServer(false, { fromResume: true }); } catch (_) { qlpResumeRestored = false; }
+          if (!qlpResumeRestored) openScope('続きの学習を取得できませんでした。記録を保持しています。同じ選択肢から再試行できます。');
         } finally { isResuming = false; }
       }
       function openScope(message, initialTopic){
         studyScopeMenu(fields, wrong, data.pendingQuestion,
           resumeWithScope, function(){ render(data); }, message, initialTopic);
       }
-      document.getElementById('resumeSavedStudy').onclick = function(){ openScope(); };
+      document.getElementById('resumeSavedStudy').onclick = function(){ resumeWithScope({ mode: 'auto' }); };
       return;
     }
     if (data.planReady) { planDraft = null; onboardOv = Object.assign({}, data.overview || {}, { fields: (data.plan && data.plan.fields) || [], diagResult: data.diagResult || [] }); studyLearner = data.learnerId || state.sessionId; planPanel([(data.plan && data.plan.note) || '']); return; }
@@ -2157,17 +2199,67 @@ a{color:inherit}
     document.getElementById('skip').onclick = function(){ answer('スキップ'); };
     document.getElementById('dk').onclick = function(){ answer('分からない'); };
   }
+  var descriptiveMenuAllowedNumbers = null;
+function descriptiveMenuQuestions(onlyQuestion, allowedNumbers, morningExempt){
+var all = [11, 21, 22];
+var list = onlyQuestion ? [Number(onlyQuestion)] : all.slice();
+if (Array.isArray(allowedNumbers) && allowedNumbers.length) {
+var allowed = allowedNumbers.map(function(n){ return Number(n); });
+list = list.filter(function(n){ return allowed.indexOf(n) !== -1; });
+}
+if (morningExempt) list = list.filter(function(n){ return n !== 11; });
+if (!list.length) return all.filter(function(n){ return !morningExempt || n !== 11; });
+return list;
+}
+function descriptivePlanNumbers(fieldNames){
+var nums = [];
+(fieldNames || []).forEach(function(f){ if (nums.length) return; var n = descriptiveScopeNumber(f); if (n) nums.push(n); });
+return nums;
+}
+function descriptiveMorningExempt(){
+try {
+if (typeof onboardProfile === 'undefined' || onboardProfile.exemption !== 'confirmed') return false;
+if (typeof onboardOv === 'undefined' || !onboardOv.exemptionExcludeFields) return false;
+return onboardOv.exemptionExcludeFields.some(function(f){ return descriptiveScopeNumber(f) === 11; });
+} catch (e) { return false; }
+}
+function descriptivePlanFirstNumber(){
+try {
+if (typeof draftPlan !== 'function') return null;
+var d = draftPlan();
+if (!d || !Array.isArray(d.orderedFields) || !d.orderedFields.length) return null;
+return descriptiveScopeNumber(d.orderedFields[0]) || null;
+} catch (e) { return null; }
+}
+function descriptiveVisibleQuestions(onlyQuestion, allowedNumbers){
+var planNumbers = Array.isArray(allowedNumbers) ? allowedNumbers : [];
+if (!planNumbers.length) {
+try { if (typeof draftPlan === 'function') { var d = draftPlan(); if (d && Array.isArray(d.orderedFields)) planNumbers = descriptivePlanNumbers(d.orderedFields); } } catch (e) {}
+}
+return descriptiveMenuQuestions(onlyQuestion, planNumbers, descriptiveMorningExempt());
+}
+function openDescriptiveByNumber(number, year){
+var n = Number(number);
+if (![11, 21, 22].includes(n)) return Promise.reject(new Error('DESCRIPTIVE_NUMBER_INVALID'));
+var y = Number(year) || 2025;
+var section = n === 11 ? '午前の部' : '午後の部';
+return callTool('openDescriptiveQuestion', {sessionId: sessionId, year: y, section: section, number: n}).then(function(v){ render(v); return v; });
+}
   function showDescriptiveMenu(year, onlyQuestion, requestedTopic){
     year = Number(year) || 2025;
     onlyQuestion = [11,21,22].includes(Number(onlyQuestion)) ? Number(onlyQuestion) : null;
+  var visibleQuestions = null;
+  try { visibleQuestions = descriptiveVisibleQuestions(onlyQuestion, (typeof descriptiveMenuAllowedNumbers !== 'undefined' ? descriptiveMenuAllowedNumbers : null)); } catch (e) { visibleQuestions = null; }
+  if (!visibleQuestions || !visibleQuestions.length) { var _onlyQ = Number(onlyQuestion) || 0; visibleQuestions = (_onlyQ === 11 || _onlyQ === 21 || _onlyQ === 22) ? [_onlyQ] : [11, 21, 22]; }
+  try { descriptiveMenuAllowedNumbers = null; } catch (e) {}
     app.innerHTML = '<h2>土地家屋調査士｜記述式問題</h2>' +
       (requestedTopic ? '<div class="stage-arrived" role="status">✓ 入力した希望「' + esc(requestedTopic) + '」を保持しました。関連する記述式の年度・問題を選んでください。対象問題が一致するかは公式原本で確認します。</div>' : '') +
       '<div class="notice">記述式は自動採点しません。2007〜2014年度は原本の日本語OCR本文と照合用画像を区別します（OCRは誤認識の可能性があります）。午前・午後の択一式の成績にも加えません。記述式では通常の「解説・確認問題・実践問題」の3択は使いません。公式原本の設問を開いてからAI参考解答・解説を依頼できます。記述式専用の確認問題・AI作成実践問題は未対応です。</div>' +
       '<label for="descriptiveYear">年度</label><select id="descriptiveYear">' +
       Array.from({length:19},function(_,i){return 2025-i;}).map(function(y){return '<option value="' + y + '"' + (year === y ? ' selected' : '') + '>' + y + '年度</option>';}).join('') + '</select>' +
-      '<div class="choices"><button data-desc="11"' + (onlyQuestion && onlyQuestion !== 11 ? ' hidden style="display:none"' : '') + '>午前の部・問11（記述式）</button>' +
-      '<button data-desc="21"' + (onlyQuestion && onlyQuestion !== 21 ? ' hidden style="display:none"' : '') + '>午後の部・問21（土地）</button>' +
-      '<button data-desc="22"' + (onlyQuestion && onlyQuestion !== 22 ? ' hidden style="display:none"' : '') + '>午後の部・問22（建物）</button></div>' +
+      '<div class="choices"><button data-desc="11"' + (visibleQuestions.indexOf(11) === -1 ? ' hidden style="display:none"' : '') + '>午前の部・問11（記述式）</button>' +
+      '<button data-desc="21"' + (visibleQuestions.indexOf(21) === -1 ? ' hidden style="display:none"' : '') + '>午後の部・問21（土地）</button>' +
+      '<button data-desc="22"' + (visibleQuestions.indexOf(22) === -1 ? ' hidden style="display:none"' : '') + '>午後の部・問22（建物）</button></div>' +
       '<div id="descriptiveError" class="notice" aria-live="polite"></div>' + endBar();
     app.querySelectorAll('button[data-desc]').forEach(function(button){
       button.onclick = async function(){
@@ -2209,11 +2301,21 @@ a{color:inherit}
   function publishDescriptive(q, role){
     var item = { sessionId: state.sessionId, questionId: q.questionId,
       shownAt: Number(q.shownAt) || 0, role: role };
+    var priorScreen = descriptiveScreen;
     descriptiveScreen = item;
     try {
       var key = descriptiveStorageKey(state.sessionId);
       var prior = JSON.parse(localStorage.getItem(key) || 'null');
-      if (descriptiveIsNewer(prior, item)){ obsoleteDescriptive(); return false; }
+      if (descriptiveIsNewer(prior, item)){
+        // 遅れた/重複した応答が自枠の現在画面と同一なら、自枠を壊さずに無視する。
+        if (priorScreen && prior && prior.sessionId === priorScreen.sessionId &&
+            prior.questionId === priorScreen.questionId &&
+            Number(prior.shownAt) === Number(priorScreen.shownAt)){
+          descriptiveScreen = priorScreen;
+          return false;
+        }
+        obsoleteDescriptive(); return false;
+      }
       localStorage.setItem(key, JSON.stringify(item));
     } catch(e){}
     return true;
@@ -2333,6 +2435,7 @@ a{color:inherit}
   }
   function showDescriptiveRevision(d){
     var q = d.question || {};
+    if (!publishDescriptive(q, 'reveal')) return;
     var ref = d.providedReference || {};
     var answers = Array.isArray(ref.answers) ? ref.answers : [];
     var title = String(q.year || '') + '年度 ' + (q.section || '') + ' 問' + String(q.number || '');
@@ -2344,7 +2447,6 @@ a{color:inherit}
       (safeUrl(ref.sourceUrl) ? '<p>解答の根拠：<a target="_blank" rel="noopener" href="' + esc(safeUrl(ref.sourceUrl)) + '">掲載記事を確認</a></p>' : '') + '</section>' +
       '<div class="row"><button id="retryDescriptiveSolution">原本を照合して解説を再作成する</button></div>' +
       descriptiveMenuButtons() + endBar();
-    if (!publishDescriptive(q, 'reveal')) return;
     scrollUp(); bindEnd(); bindDescriptiveNavigation(q);
     var retry = document.getElementById('retryDescriptiveSolution');
     retry.onclick = async function(){
@@ -2360,6 +2462,7 @@ a{color:inherit}
   }
   function showDescriptiveQuestion(d){
     var q = d.question || {};
+    if (d.status !== 'descriptiveReveal' && !publishDescriptive(q, 'question')) return;
     state.question = null; state.answered = false;
     var label = String(q.year || '') + '年度 ' + (q.section || '') + ' 問' + String(q.number || '');
     var already = d.status === 'descriptiveReveal';
@@ -2382,7 +2485,6 @@ a{color:inherit}
     h += '<div class="notice">解説を依頼すると、この学習枠内にAI参考解説と操作ボタンを順に表示します。登録を確認できるまで未完了として扱います。</div>';
     h += descriptiveMenuButtons() + endBar();
     app.innerHTML = h;
-    if (!publishDescriptive(q, 'question')) return;
     scrollUp(); bindFigures(); bindEnd(); bindDescriptiveNavigation(q);
     var answer = document.getElementById('showDescriptiveSolution');
     if (answer) answer.onclick = async function(){
@@ -3083,6 +3185,9 @@ a{color:inherit}
       // 分野順を明示的に保存したら開始時に同じ分野を再選択させない。
       fieldOrderExplicit: false,
       methodChoice: 'balanced', methodDistribution: null,
+    // 問題形式は学習計画の一部。既定は択一＋記述のミックス（択一50：記述50）。
+    // 択一のみの資格では表示・保存の両方で 'multiple_choice' に正規化する。
+    questionPreference: 'any', formatDistribution: [50, 50], formatExplicit: false,
       reviewPreset: 'ai', reviewIntervalsMinutes: null, reviewLabel: '標準（1→3→7→14→30日）',
     };
     return planDraft;
@@ -3321,7 +3426,8 @@ a{color:inherit}
   // 学習計画（エンジンが出す）。ボタンを押すと、エンジンが学習の開始を記録し、最初の問題を出す。ChatGPTに次の呼び出しを任せない
   function planPanel(got){
     var ov = onboardOv || {}, d = draftPlan();
-    var descriptiveFirst = d.startMode === 'descriptive' || wantsDescriptiveFirst(ov, d.otherNote);
+  var effFormat = effectivePlanFormat(d, ov);
+  var descriptiveFirst = effFormat.descriptiveFirst;
     var order = d.orderedFields.length ? d.orderedFields : (ov.fields || []);
     var dr = (ov.diagResult || []).length ?
       '<div class="stem"><b>初期診断の結果（暫定評価）</b></div><ul class="ov-l">' +
@@ -3335,14 +3441,16 @@ a{color:inherit}
         ? '<div class="notice">午前の部の免除を適用する学習計画として、午前の分野を除いています。</div>' : '') + dr +
       '<div class="stem"><b>学習する分野の順</b><ol class="ov-l">' +
       order.map(function(f){ return '<li>' + esc(f) + '</li>'; }).join('') + '</ol></div>' +
+  '<div class="stem">学習は一番上の分野から始まります。</div>' +
       '<div class="stem"><b>学習方法：</b>' + esc({explain:'解説重視',check:'確認問題重視',practice:'公式過去問重視',balanced:'バランス型'}[d.methodChoice] || d.methodChoice) +
       (d.methodDistribution ? '（解説・確認・実践 ' + d.methodDistribution.join('：') + '%）' : '') + '</div>' +
       '<div class="stem"><b>復習：</b>' + esc(d.reviewLabel || '標準（1→3→7→14→30日）') + '</div>' +
+     (hasDescriptiveFormat(ov) ? '<div class="stem"><b>問題形式：</b>' + esc(planFormatLabel(effFormat)) + '</div>' : '') +
       (d.otherNote ? '<div class="stem"><b>その他の希望：</b>' + esc(d.otherNote) + '</div>' : '') +
-      (descriptiveFirst ? '<div class="stage-arrived" role="status">✓「記述式から始める」を計画案に反映しました。下の開始ボタンを押すと学習を開始し、記述式の年度・問題選択に進みます。自動採点はしません。</div>' : '') +
+      '' +
       '<div class="notice">変更した内容は開始承認まで確定しません。確認してから開始してください。' +
       (d.fieldOrderExplicit ? '指定した全分野の順番をそのまま使います。開始時に分野を選び直す必要はありません。' : '') + '</div>' +
-      '<div class="choices"><button id="startStudy"><b>1</b><span>' + (descriptiveFirst ? '学習を開始して記述式を選ぶ' : 'この学習計画で始める') + '</span></button>' +
+      '<div class="choices"><button id="startStudy"><b>1</b><span>' + 'この学習計画で始める' + '</span></button>' +
       '<button id="revise"><b>2</b><span>学習計画を見直す</span></button>' +
       '<button id="diag"' + (ov.overviewOnly && !(ov.sharedLibrary && ov.sharedLibrary.totalQuestions) ? ' disabled' : '') + '><b>3</b><span>' + (ov.overviewOnly && !(ov.sharedLibrary && ov.sharedLibrary.totalQuestions) ? '初期診断（利用可能な過去問なし）' : '初期診断で苦手分野を調べる') + '</span></button>' +
       '<button id="notNow"><b>4</b><span>今は学習しない</span></button></div>';
@@ -3381,7 +3489,10 @@ a{color:inherit}
     };
   }
   function planEditMenu(){
-    var options = ['分野・優先順位','学習方法・配分','復習頻度・タイミング','その他','変更をやめて計画へ戻る'];
+  var options = ['分野・優先順位', '学習方法・配分', '復習頻度・タイミング', 'その他'];
+  // 問題形式は択一と記述の両方がある資格だけに表示する。択一のみの資格では出さない。
+  if (hasDescriptiveFormat(onboardOv)) options.push('問題形式（択一／記述）');
+  options.push('変更をやめて計画へ戻る');
     app.innerHTML = '<h2>学習計画を見直す</h2><div class="choices">' + options.map(function(t,i){
       return '<button data-edit="' + (i+1) + '"><b>' + (i+1) + '</b><span>' + esc(t) + '</span></button>';
     }).join('') + '</div>';
@@ -3392,6 +3503,7 @@ a{color:inherit}
       else if(n===2) planEditMethods();
       else if(n===3) planEditReview();
       else if(n===4) planEditOther();
+    else if (n===5 && hasDescriptiveFormat(onboardOv)) planEditFormat();
       else planPanel([]);
     }; });
   }
@@ -3463,6 +3575,84 @@ a{color:inherit}
       };
     };
   }
+function planEditFormat(){
+  var opts = [
+    ['multiple_choice', '択一のみ', null],
+    ['descriptive', '記述のみ', null],
+    ['any', '択一＋記述のミックス（択一50：記述50）', [50, 50]],
+    ['any', '択一＋記述のミックス（択一70：記述30）', [70, 30]],
+    ['any', '択一＋記述のミックス（択一30：記述70）', [30, 70]],
+  ];
+  app.innerHTML = '<h2>問題形式</h2>' +
+    '<div class="notice">学習計画で使う問題形式を選びます。ここでの決定がそのまま学習の開始方法になります。計画の決定後に形式を選び直す画面は出ません。</div>' +
+    '<div class="choices">' + opts.map(function(x, i){
+      return '<button data-format="' + i + '"><b>' + (i + 1) + '</b><span>' + esc(x[1]) + '</span></button>';
+    }).join('') + '<button id="formatBack"><b>6</b><span>戻る</span></button></div>';
+  scrollUp();
+  app.querySelectorAll('[data-format]').forEach(function(b){
+    b.onclick = function(){
+      var x = opts[Number(b.getAttribute('data-format'))];
+      var d = draftPlan();
+      d.questionPreference = x[0];
+      d.formatDistribution = x[2] ? x[2].slice() : null;
+      d.formatExplicit = true;
+      d.startMode = x[0] === 'descriptive' ? 'descriptive' : 'standard';
+      planRevised('問題形式を「' + x[1] + '」に変更しました。');
+    };
+  });
+  document.getElementById('formatBack').onclick = planEditMenu;
+}
+
+// 択一と記述の両方がある資格かどうか。土地家屋調査士が主対象で、
+// 記述式の分野を持つ同じ構造の資格も同様に扱う。
+function hasDescriptiveFormat(overview){
+  if (!overview) return false;
+  if (overview.qualificationId === 'land_surveyor' ||
+    /土地家屋調査士/.test(String(overview.name || ''))) return true;
+  return (overview.fields || []).some(function(f){ return !!descriptiveScopeNumber(f); });
+}
+// 計画に表示する問題形式の文言。ミックスのときは配分も示す。
+function planFormatLabel(d){
+  var pref = (d && d.questionPreference) || 'any';
+  if (pref === 'multiple_choice') return '択一のみ';
+  if (pref === 'descriptive') return '記述のみ';
+  var dist = (d && d.formatDistribution) || [50, 50];
+  // ミックスで一番上の分野が記述式のときは、記述式から始まることを併記する。
+  if (d && d.descriptiveFirst) return '択一＋記述のミックス（択一' + dist[0] + '：記述' + dist[1] + '、最初は記述式から）';
+  return '択一＋記述のミックス（択一' + dist[0] + '：記述' + dist[1] + '）';
+}
+// 計画決定時点の実効形式。計画画面の表示と保存で同じ値を使う。
+// ・択一のみの資格は常に択一のみ（形式の選択肢を出さない）
+// ・記述式から始める希望があり、形式を明示的に選んでいない場合は記述のみ
+// ・それ以外は計画案の questionPreference（既定はミックス）
+// 計画の分野順の一番上が記述式の分野かどうか。表示する分野順と同じ決め方
+// （orderedFields がなければ資格の分野一覧）で先頭を見る。
+function firstOrderedFieldIsDescriptive(d, ov){
+  var order = (d && Array.isArray(d.orderedFields) && d.orderedFields.length > 0) ? d.orderedFields : ((ov && ov.fields) || []);
+  if (!order.length) return false;
+  return !!descriptiveScopeNumber(order[0]);
+}
+function effectivePlanFormat(d, ov){
+  d = d || {};
+  var hasDesc = hasDescriptiveFormat(ov);
+  var pref = d.questionPreference || 'any';
+  if (!hasDesc) pref = 'multiple_choice';
+  var dist = d.formatDistribution || [50, 50];
+  // 計画の分野順の先頭が記述式なら、形式がミックスでも記述式から始める。
+  // ただし形式そのものはミックスのまま変えない。
+  var firstFieldDescriptive = hasDesc && pref === 'any' && firstOrderedFieldIsDescriptive(d, ov);
+  var wantsDescriptiveOnly = hasDesc && (pref === 'descriptive' ||
+    (!d.formatExplicit && (d.startMode === 'descriptive' || wantsDescriptiveFirst(ov, d.otherNote))));
+  var descriptiveFirst = wantsDescriptiveOnly || firstFieldDescriptive;
+  if (wantsDescriptiveOnly) pref = 'descriptive';
+  return {
+    questionPreference: pref,
+    formatDistribution: pref === 'any' ? dist : null,
+    startMode: descriptiveFirst ? 'descriptive' : 'standard',
+    descriptiveFirst: !!descriptiveFirst,
+  };
+}
+
   function planEditReview(){
     var options=[['focus','集中型（当日・翌日・3日後・7日後）',[0,1440,4320,10080]],
       ['ai','標準型（1日→3日→7日→14日→30日）',[1440,4320,10080,20160,43200]],
@@ -3684,7 +3874,8 @@ a{color:inherit}
     var startWasSent = false, completed = false;
     try {
       var draft = draftPlan();
-      var requestedDescriptive = draft.startMode ? draft.startMode === 'descriptive' : isDescriptiveStartWish(draft.otherNote);
+  var effFormat = effectivePlanFormat(draft, onboardOv);
+  var requestedDescriptive = effFormat.descriptiveFirst;
       // An unmatched topic for descriptive study stays an explicit preference.
       // The learner must choose the official year and question; it must never
       // be changed silently into an unrelated multiple-choice question.
@@ -3693,7 +3884,9 @@ a{color:inherit}
         methodChoice: draft.methodChoice, methodDistribution: draft.methodDistribution || undefined,
         reviewPreset: draft.reviewPreset, reviewIntervalsMinutes: draft.reviewIntervalsMinutes || undefined,
         otherNote: draft.otherNote || undefined,
-        startMode: draft.startMode || (requestedDescriptive ? 'descriptive' : 'standard'),
+    startMode: effFormat.startMode,
+    questionPreference: effFormat.questionPreference,
+    formatDistribution: effFormat.formatDistribution || undefined,
       });
       if (!saved || saved.status !== 'planSaved' || saved.error) throw new Error('PLAN_SAVE_FAILED');
       if (requestedDescriptive && saved.startMode !== 'descriptive') throw new Error('DESCRIPTIVE_START_NOT_CONFIRMED');
@@ -3707,7 +3900,9 @@ a{color:inherit}
         studyField = choice?.mode === 'topic' ? '記述式（希望：' + choice.topic + '）' : '午後の部（土地・建物の記述）';
         saveIds();
         completed = true;
-        showDescriptiveMenu(choice?.mode === 'topic' ? descriptiveTopicYear(choice.topic) : 2025,
+        var planFirstNumber = descriptivePlanFirstNumber();
+  if (planFirstNumber) { openDescriptiveByNumber(planFirstNumber, 2025); return; }
+  showDescriptiveMenu(choice?.mode === 'topic' ? descriptiveTopicYear(choice.topic) : 2025,
           choice?.mode === 'topic' ? descriptiveTopicNumber(choice.topic) : descriptiveScopeNumber(choice?.fieldName),
           choice?.mode === 'topic' ? choice.topic : null);
         return;
@@ -3797,18 +3992,16 @@ a{color:inherit}
       showDescriptiveMenu(2025, descriptiveScopeNumber(chosenField));
       return;
     }
-    if (landSurveyor) {
-      app.innerHTML = initial + '<h2>土地家屋調査士｜開始する問題形式</h2>' +
-        '<div class="notice">記述式の過去問を希望する場合は1を選んでください。記述式は採点なしで、問題・AI参考解説を同じ枠に表示します。</div>' +
-        '<div class="choices"><button id="landDescStart"><b>1</b><span>記述式から始める（年度・問題を選ぶ）</span></button>' +
-        '<button id="landMcStart"><b>2</b><span>択一式から始める</span></button></div>';
-      scrollUp();
-      document.getElementById('landDescStart').onclick = function(){
-        studyField = '午後の部（土地・建物の記述）'; saveIds(); showDescriptiveMenu(2025);
-      };
-      document.getElementById('landMcStart').onclick = startMultipleChoice;
-      return;
-    }
+  // 問題形式は学習計画で決まっているため、計画の決定後に形式を選び直す画面は出さない。
+  // 記述のみの計画は記述式の年度・問題選択へ進み、それ以外は択一式から始める。
+  // ミックスの計画は択一式から始め、記述式は学習中のメニューから選べる。
+  var planFormat = effectivePlanFormat(draftPlan(), onboardOv || ov);
+  if (landSurveyor && planFormat.questionPreference === 'descriptive') {
+    var firstDescNumber = descriptiveScopeNumber(field);
+    if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025); return; }
+    studyField = '午後の部（土地・建物の記述）'; saveIds(); showDescriptiveMenu(2025);
+    return;
+  }
     startMultipleChoice();
   }
   // 項目開始A（U07）：この分野の進め方をボタンで選ぶ。「以後も同じ」にしたら、次の分野からは聞かずにその進め方で進む
@@ -4326,20 +4519,22 @@ a{color:inherit}
     setTimeout(studyViewPoll, 12000);
   }
   setTimeout(studyViewPoll, 4500);
-  async function restoreFromServer(manual){
-    if (!manual && document.getElementById('studyScopeChoices')) return;
-    if (restoring || (!manual && (foregroundTransitionDepth > 0 ||
-      Date.now() - lastForegroundTransitionAt < 1800))) return;
+  async function restoreFromServer(manual, opts){
+  var qlpFromResume = !!(opts && opts.fromResume);
+    if (!manual && !qlpFromResume && document.getElementById('studyScopeChoices')) return false;
+    if (restoring || (!manual && !qlpFromResume && (foregroundTransitionDepth > 0 ||
+      Date.now() - lastForegroundTransitionAt < 1800))) return false;
     if (!state.sessionId) {
       // 別資格の過去のsessionIdがlocalStorageに残っていても新しい資格へ流用しない。
       var currentInput = input() || {}, currentOutput = openaiOutput() || {};
       state.sessionId = currentInput.sessionId || currentOutput.sessionId ||
         (manual && !currentInput.qualificationId ? loadIds().sid : null);
     }
-    if (!state.sessionId) { showRecovery('学習セッションの情報を取得できませんでした。新しい学習画面から再開してください。'); return; }
+    if (!state.sessionId) { showRecovery('学習セッションの情報を取得できませんでした。新しい学習画面から再開してください。'); return false; }
     restoring = true;
     var restoringAtTransition = foregroundTransitionSequence;
     var button = document.getElementById('reopenStudy') || document.getElementById('recoverStudy');
+    var buttonLabel = button ? button.textContent : '';
     if (button) { button.disabled = true; button.textContent = '復元しています…'; }
     var buttonGuard = setTimeout(function(){ if (restoring && button && button.isConnected) { button.disabled = false; button.textContent = '再度、学習画面を復元'; } }, 9000);
     try {
@@ -4352,19 +4547,22 @@ a{color:inherit}
       if (!restored || restored.error || !restored.status || restored.status === 'error') throw new Error('RESTORE_UNAVAILABLE');
       // 非同期読取が操作開始前に走った場合も、後着の古いスナップショットで
       // いま押した「次の問題」の結果を上書きしない。
-      if (!manual && (foregroundTransitionDepth > 0 || restoringAtTransition !== foregroundTransitionSequence ||
-          Date.now() - lastForegroundTransitionAt < 1800)) return;
+      if (!manual && !qlpFromResume && (foregroundTransitionDepth > 0 || restoringAtTransition !== foregroundTransitionSequence ||
+          Date.now() - lastForegroundTransitionAt < 1800)) return false;
       // 通常の背景更新では、意味のある現在画面を汎用的な待機表示で上書きしない。
-      if (!manual && hasView && restored.status === 'restoreIdle') return;
+      if (!manual && hasView && restored.status === 'restoreIdle') return false;
       // iPhoneの定期ポーリングが、回答前の公式問題と入力中の選択肢を
       // 異なる学習状態へ勝手に置換しない。同一問の採点保存が確認できた時だけ例外。
       if (!manual && hasView && state.question && !state.answered && !recentPreview) {
-        if (restored.status === 'question' && restored.question?.questionId === state.question.questionId) return;
-        if (!(restored.status === 'restoredGrade' && restored.grade?.questionId === state.question.questionId)) return;
+        if (restored.status === 'question' && restored.question?.questionId === state.question.questionId) return true;
+        if (!(restored.status === 'restoredGrade' && restored.grade?.questionId === state.question.questionId)) return true;
       }
       // 明示的な再開だけ所有枠を切り替える。自動復元は元の枠を奪わない。
-      if (locked && !manual) return;
+      if (locked && !manual) return false;
       if (manual && !claimFirstFrame(state.sessionId, true)) throw new Error('FRAME_CLAIM_FAILED');
+      // 明示的な再開では、保存済みの記述式マーカーを消してから描画する。
+      // サーバの現在画面が権威であり、昇格済みマーカーが復元を妨げないようにする。
+      if (manual) { try { localStorage.removeItem(descriptiveStorageKey(state.sessionId)); } catch(e){} }
       locked = false;
       app.classList.remove('is-old');
       app.style.opacity = '';
@@ -4373,7 +4571,7 @@ a{color:inherit}
       if (recentPreview) lastRenderedSignature = null;
       recentPreview = false;
       render(restored);
-      saveRecentView(restored);
+      saveRecentView(restored); return true;
     } catch (e) {
       if (button) { button.disabled = false; button.textContent = '学習画面を復元'; }
       var err = document.getElementById('restoreError');
@@ -4384,7 +4582,14 @@ a{color:inherit}
         var retrySnapshot = document.getElementById('recoverSnapshot');
         if (retrySnapshot) retrySnapshot.onclick = function(){ restoreFromServer(true); };
       }
-    } finally { clearTimeout(buttonGuard); restoring = false; }
+    } finally {
+      clearTimeout(buttonGuard); restoring = false;
+      // 早期 return でも、残った「復元しています…」ボタンは元の文言に戻す。
+      if (button && button.isConnected && button.textContent === '復元しています…'){
+        button.disabled = false;
+        button.textContent = buttonLabel || '学習画面を復元';
+      }
+    }
   }
   if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', function(){
     if (document.hidden) { wasHidden = true; return; }
@@ -4441,9 +4646,70 @@ a{color:inherit}
     document.getElementById('nextHere').onclick = requestSame;
     requestSame();
   }
+  // v205: 枠の中で、ChatGPT 画面に見えている範囲の上端（枠の文書の先頭からの距離, px）。
+  // 別オリジンの枠でも IntersectionObserver の交差範囲は最上位の表示範囲で切り取られるので分かる。
+  // 会話のスクロールで変わるため、細かい閾値で常に追い、操作の瞬間にも測り直す。
+  var qlpVisibleTop = null, qlpActionVisibleTop = null, qlpUserActionAt = 0;
+  var qlpVisibleHeight = null, qlpVisibleTopInView = null;
+  var QLP_VIEW_GAP = 16;
+  function qlpReadVisibleTop(e0){
+    if (!e0 || !e0.intersectionRect || !(e0.intersectionRect.height > 0)) return null;
+    // 枠の文書座標（枠の文書の先頭からの距離）で持つ。処理中の帯の出入りで #app がずれても使える。
+    return Math.max(0, e0.intersectionRect.top + (window.scrollY || 0));
+  }
+  try {
+    if (typeof IntersectionObserver === 'function') {
+      var qlpThresholds = []; for (var qi = 0; qi <= 200; qi++) qlpThresholds.push(qi / 200);
+      new IntersectionObserver(function(entries){
+        var v = qlpReadVisibleTop(entries && entries[entries.length - 1]);
+        qlpVisibleTop = v;
+        var _le = entries && entries[entries.length - 1];
+        if (_le && _le.intersectionRect) { qlpVisibleHeight = _le.intersectionRect.height; qlpVisibleTopInView = _le.intersectionRect.top; }
+      }, { threshold: qlpThresholds }).observe(app);
+    }
+  } catch(e) {}
+  function qlpOnUserAction(){
+    qlpUserActionAt = Date.now();
+    qlpActionVisibleTop = qlpVisibleTop;
+    if (typeof IntersectionObserver !== 'function') return;
+    try {
+      var at = qlpUserActionAt;
+      var once = new IntersectionObserver(function(entries){
+        try { once.disconnect(); } catch(e) {}
+        var v = qlpReadVisibleTop(entries && entries[0]);
+        if (at === qlpUserActionAt && v !== null) qlpActionVisibleTop = v;
+      });
+      once.observe(app);
+    } catch(e) {}
+  }
+  ['pointerdown','click','keydown','submit'].forEach(function(type){
+    try { document.addEventListener(type, qlpOnUserAction, true); } catch(e) {}
+  });
+  function qlpBasePad(){
+    if (!app.dataset.qlpBasePad) {
+      var prev = app.style.paddingTop; app.style.paddingTop = '';
+      app.dataset.qlpBasePad = String(parseFloat(getComputedStyle(app).paddingTop) || 0);
+      app.style.paddingTop = prev;
+    }
+    return Number(app.dataset.qlpBasePad) || 0;
+  }
+  function qlpPlaceAtView(){
+    if (locked || (app.classList && app.classList.contains('is-old')) || (app.querySelector && app.querySelector('.old-screen'))) { if (app.style) app.style.paddingTop = ''; return; }
+    if (!qlpUserActionAt || Date.now() - qlpUserActionAt > 60000) return;
+    var v = qlpActionVisibleTop;
+    if (v === null || !(v >= 0)) return;
+    var base = qlpBasePad();
+    // 枠の先頭が見えていれば余白は不要。見えていなければ、見ていた位置の少し下に新しい内容の先頭を置く。
+    var appTop = app.getBoundingClientRect().top + (window.scrollY || 0);
+    var pad = v > appTop + 1 ? Math.round(v - appTop + QLP_VIEW_GAP) : 0;
+    app.style.paddingTop = pad > base ? pad + 'px' : '';
+    app.classList.toggle('qlp-placed-at-view', pad > base);
+  }
   var latestFocusTurn = 0;
   function scrollUp(noMark){
     if (!app || typeof app.querySelector !== 'function') return;
+    // v205: 操作後の切替では、新しい内容の先頭を利用者が見ていた位置に置く（描画前に同期で行う）。
+    qlpPlaceAtView();
     // noMark は従来の画面で使われているが、最新の画面には常に目印を付ける。
     // 同じ画面内で再表示した場合は既存の目印を使い、二重に挿入しない。
     var latest = app.querySelector('.latest');
@@ -4456,6 +4722,7 @@ a{color:inherit}
     var turn = ++latestFocusTurn;
     function align(){
       if (turn !== latestFocusTurn || locked || !latest.isConnected) return;
+      qlpPlaceAtView();
       try { latest.focus({ preventScroll: true }); } catch(e) { try { latest.focus(); } catch(x) {} }
       // 内部縦スクロールは持たない。画面先頭にある最新表示へ移動を依頼する。
       // ChatGPT本体の位置はホスト管理のため確実な制御はできない。
@@ -4509,19 +4776,62 @@ a{color:inherit}
     if (bridgeReady) notify('ui/notifications/size-changed', { width: window.innerWidth, height: h });
   }
   try { new ResizeObserver(fit).observe(app); } catch (e) {}
+  try {
+    if (app && typeof MutationObserver === 'function') new MutationObserver(function(){
+      if (!app.firstElementChild) return;
+      if (locked || (app.classList && app.classList.contains('is-old')) || (app.querySelector && app.querySelector('.old-screen'))) { if (app.style) app.style.paddingTop = ''; return; }
+      if (app.firstElementChild.classList && app.firstElementChild.classList.contains('latest')) return;
+      var ae = document.activeElement;
+      if (ae && ae !== document.body && app.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+      scrollUp();
+    }).observe(app, { childList: true });
+  } catch(e) {}
   fit();
-  window.addEventListener('openai:set_globals', function(){
-    syncDisplayMode();
-    // iOSではMCPブリッジ初期化後に初回toolOutputが到着する場合がある。
-    // bridgeReadyで遮断すると初回問題が描画されず、利用者の再要求で初めて表示される。
-    var latest = openaiOutput();
-    if (window.openai && !hasView) render(latest);
-    else if (latest?.status === 'descriptiveActions' && latest.explanationMarkdown &&
-        descriptiveScreen && latest.sessionId === descriptiveScreen.sessionId &&
-        latest.question?.questionId === descriptiveScreen.questionId &&
-        Number(latest.question.shownAt) === Number(descriptiveScreen.shownAt))
-      render(latest);
-  });
+  var lastGlobalsSignature = null;
+function recordGlobalsSignature(latest) {
+  if (typeof stableViewSignature === 'function') {
+    try { lastGlobalsSignature = stableViewSignature(latest); } catch (e) {}
+  }
+}
+function shouldRenderLateOutput(latest) {
+  // Late-arriving output: redraw when it is newer than what is shown.
+  // Same content (same stable signature) is not redrawn, and a descriptive
+  // item with an older shownAt never overwrites a newer display.
+  if (!latest || typeof latest !== 'object') return false;
+  if (!hasView) return true;
+  // A cached preview of the previous screen is only provisional: a real
+  // result arriving afterwards must replace it even when its timestamp or
+  // globals signature matches an older recorded value. The same-content
+  // signature and descriptive shownAt guards below still apply.
+  var isPreview = (typeof recentPreview !== 'undefined' && recentPreview);
+  if (typeof stableViewSignature === 'function') {
+    try {
+      var sig = stableViewSignature(latest);
+      if (sig === lastRenderedSignature) return false;
+      // The same globals output delivered again after another result was
+      // rendered (e.g. stale bridge metadata after a standard tool result)
+      // must not overwrite that newer display.
+      if (!isPreview && sig === lastGlobalsSignature) return false;
+    } catch (e) {}
+  }
+  // An output whose timestamp is not newer than the newest rendered output
+  // must not overwrite it (e.g. stale globals after a standard tool result).
+  var latestAt = Number(latest.at);
+  if (!isPreview && Number.isFinite(latestAt) && latestAt > 0 && typeof myAt === 'number' && myAt > 0 && latestAt <= myAt) return false;
+  if (descriptiveScreen && latest.sessionId === descriptiveScreen.sessionId) {
+    var latestShownAt = Number(latest.question && latest.question.shownAt);
+    var currentShownAt = Number(descriptiveScreen.shownAt);
+    if (Number.isFinite(latestShownAt) && Number.isFinite(currentShownAt) && latestShownAt < currentShownAt) return false;
+  }
+  return true;
+}
+window.addEventListener('openai:set_globals', function(){
+ syncDisplayMode();
+ var latest = openaiOutput();
+ if (window.openai && !hasView) render(latest);
+ else if (shouldRenderLateOutput(latest)) { render(latest); recentPreview = false; }
+ if (hasView && latest && typeof latest === 'object') recordGlobalsSignature(latest);
+});
   function openaiOutput(){ var o = window.openai; return o ? ((o.toolResponseMetadata && o.toolResponseMetadata.qlp) || o.toolOutput) : null; }
   // MCP本体のバージョンとMCP Apps UIのバージョンは別。部分的なopenai.toolOutputがあっても初期化する。
   var ready = rpc('ui/initialize', { protocolVersion: '2026-01-26', appCapabilities: {}, appInfo: { name: 'qlp-question', version: '${WIDGET_VERSION}' } }).then(function(){

@@ -49,7 +49,28 @@ function parse(text) {
   }
   const plan = v.plan && typeof v.plan === 'object' ? v.plan : {};
   const learnerId = typeof v.learnerId === 'string' && /^[A-Za-z0-9]{1,40}$/.test(v.learnerId) ? v.learnerId : null;
-  return { ...v, learnerId, plan: { examDate: isDate(plan.examDate) ? plan.examDate : null, fieldWeights: sanitizeWeights(plan.fieldWeights) } };
+  return { ...v, learnerId, plan: sanitizePlan(plan) };
+}
+
+function sanitizePlan(plan) {
+  const p = plan && typeof plan === 'object' ? plan : {};
+  const out = {
+    examDate: isDate(p.examDate) ? p.examDate : null,
+    fieldWeights: sanitizeWeights(p.fieldWeights),
+  };
+  if (Array.isArray(p.orderedFields)) out.orderedFields = p.orderedFields.filter((x) => typeof x === 'string' && x.length <= 100).slice(0, 100);
+  if (typeof p.methodChoice === 'string' && p.methodChoice.length <= 50) out.methodChoice = p.methodChoice;
+  if (Array.isArray(p.methodDistribution)) out.methodDistribution = p.methodDistribution.filter((x) => Number.isFinite(x)).slice(0, 10);
+  if (typeof p.reviewPreset === 'string' && p.reviewPreset.length <= 50) out.reviewPreset = p.reviewPreset;
+  if (Array.isArray(p.reviewIntervalsMinutes)) out.reviewIntervalsMinutes = p.reviewIntervalsMinutes.filter((x) => Number.isInteger(x)).slice(0, 8);
+  if (['descriptive', 'multiple_choice', 'any'].includes(p.questionPreference)) out.questionPreference = p.questionPreference;
+  if (typeof p.questionPreferenceScope === 'string' && p.questionPreferenceScope.length <= 50) out.questionPreferenceScope = p.questionPreferenceScope;
+  if (['descriptive', 'standard'].includes(p.startMode)) out.startMode = p.startMode;
+  if (Array.isArray(p.formatDistribution)) out.formatDistribution = p.formatDistribution.filter((x) => Number.isInteger(x)).slice(0, 10);
+  else if (p.formatDistribution === null) out.formatDistribution = null;
+  if (typeof p.otherNote === 'string') out.otherNote = p.otherNote.slice(0, 500);
+  if (Number.isInteger(p.revision)) out.revision = p.revision;
+  return out;
 }
 
 function sanitizeWeights(w) {

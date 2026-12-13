@@ -170,13 +170,15 @@ export function widgetHtml(){
   // 未対応・解釈不能・矛盾する年度では、対応する年度を利用者が明示的に選ぶまで
   // 計画保存・学習開始・出題・PDF取得を行わない。拒否時は分野の選択画面へ戻し、希望を保持したまま案内を出す。
   replaceOnce(String.raw`      var draft = draftPlan();
-      var requestedDescriptive = draft.startMode ? draft.startMode === 'descriptive' : isDescriptiveStartWish(draft.otherNote);
+      var effFormat = effectivePlanFormat(draft, onboardOv);
+      var requestedDescriptive = effFormat.descriptiveFirst;
       // An unmatched topic for descriptive study stays an explicit preference.
       // The learner must choose the official year and question; it must never
       // be changed silently into an unrelated multiple-choice question.
       var saved = await callTool('saveStudyPlan', {
 `, String.raw`      var draft = draftPlan();
-      var requestedDescriptive = draft.startMode ? draft.startMode === 'descriptive' : isDescriptiveStartWish(draft.otherNote);
+      var effFormat = effectivePlanFormat(draft, onboardOv);
+      var requestedDescriptive = effFormat.descriptiveFirst;
       // An unmatched topic for descriptive study stays an explicit preference.
       // The learner must choose the official year and question; it must never
       // be changed silently into an unrelated multiple-choice question.

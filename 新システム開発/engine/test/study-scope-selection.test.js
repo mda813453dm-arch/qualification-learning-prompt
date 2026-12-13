@@ -179,3 +179,7 @@ test('explicit switch to automatic selection clears the topic while preserving a
   const invalid=await call('POST','/v1/sessions/'+sid+'/next',{topic:'多角測量',clearTopic:true});
   assert.equal(invalid.status,400);
 });
+test('handoff resume button resumes directly from the pending question', () => {
+  const html = widgetHtml();
+  assert.ok(html.includes("resumeWithScope({ mode: 'auto' })"), 'resume button must resume directly');
+});

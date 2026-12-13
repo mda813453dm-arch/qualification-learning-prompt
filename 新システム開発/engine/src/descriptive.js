@@ -54,14 +54,14 @@ export function requestedDescriptive(text) {
     return { year: null, section: null, number: null, yearExplicit: false, formIssue: 'ambiguous' };
   const descriptiveExplicit = /記述/.test(t);
   const questionText = t.replace(/小\s*問\s*\d+|小\s*第\s*\d+\s*問/g, ' ');
-  if (descriptiveExplicit) {
+  { // Issue #5: collect the numbers first; the ambiguity decision is below.
     // 大問だけを比較し、同じ番号の言い換えは許す。「問21・22」も複数指定。
     const questionNumbers = new Set(Array.from(
       questionText.matchAll(/(?:第\s*(\d+)\s*問|問\s*(\d+))/g), m => Number(m[1] || m[2])));
     for (const group of questionText.matchAll(/(?:問\s*\d+|第\s*\d+\s*問)((?:\s*(?:、|,|・|\/|か|または|と|及び|～|~|‐|－|-)\s*\d+(?!\d)(?!\s*(?:年|年度|月|日|点|%|％)))+)/g)) {
       for (const part of group[1].matchAll(/\d+/g)) questionNumbers.add(Number(part[0]));
     }
-    if (questionNumbers.size > 1)
+    if (questionNumbers.size > 1 && (descriptiveExplicit || [...questionNumbers].filter((n) => n === 11 || n === 21 || n === 22).length > 1))
       return { year: null, section: null, number: null, yearExplicit: false, numberIssue: 'ambiguous' };
   }
   // 問番号は数字を最後まで読む（「問210」を問21、「問221」を問22と読まない）

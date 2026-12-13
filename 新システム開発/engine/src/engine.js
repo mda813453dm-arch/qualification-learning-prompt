@@ -25,7 +25,8 @@ export function newState({ qualificationId, learnerId = null, plan = {}, now }) 
     plan: { examDate: plan.examDate ?? null, fieldWeights: plan.fieldWeights ?? {},
       ...(Array.isArray(plan.orderedFields) ? { orderedFields: [...plan.orderedFields] } : {}),
       questionPreference: QUESTION_PREFERENCES.includes(plan.questionPreference) ? plan.questionPreference : 'any',
-      questionPreferenceScope: PREFERENCE_SCOPES.includes(plan.questionPreferenceScope) ? plan.questionPreferenceScope : 'new' },
+      questionPreferenceScope: PREFERENCE_SCOPES.includes(plan.questionPreferenceScope) ? plan.questionPreferenceScope : 'new',
+      formatDistribution: normalizeFormatDistribution(plan.formatDistribution) },
     activeTopic: null, // 利用者が直接入力した論点。回答後の先読み・次問でも保持する
     history: {}, // questionId -> {result, selected, answeredAt, source}
     review: {}, // 論点ID（未分類なら問題ID） -> 復習の予定
@@ -39,6 +40,13 @@ export function newState({ qualificationId, learnerId = null, plan = {}, now }) 
 /** 出題形式の希望。any＝形式を問わない（既定）。形式不明の問題は推測で分類しない。 */
 export const QUESTION_PREFERENCES = Object.freeze(['any', 'multiple_choice', 'descriptive']);
 const PREFERENCE_SCOPES = ['new', 'all'];
+// Format distribution for a mixed plan: [multiple_choice %, descriptive %], or null.
+export function normalizeFormatDistribution(value){
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  if (value.some((x) => !Number.isInteger(x) || x < 0 || x > 100)) return null;
+  if (value[0] + value[1] !== 100) return null;
+  return [value[0], value[1]];
+}
 export const PLAN_HISTORY_MAX = 20;
 
 export class PlanError extends Error {

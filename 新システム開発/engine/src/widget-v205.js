@@ -17,6 +17,10 @@ export function widgetHtml(){
   const before = previousHtml();
   let html = before.replaceAll('2026-11-20.204', WIDGET_VERSION);
   if (html === before) throw new Error('V205_VERSION_MARKER_MISSING');
+  // Already applied (e.g. ported into the v163 base widget): skip the rest so
+  // the placement is not applied twice. Later steps (widget-a-only-isolated)
+  // require each placement anchor exactly once.
+  if (before.includes('qlp-focus-v205')) return html;
   function replaceOnce(anchor, target, code) {
     if (html.split(anchor).length !== 2) throw new Error(code);
     html = html.replace(anchor, target);

@@ -431,6 +431,30 @@ function plannedStartMode(qualificationId, note) {
   return descriptive ? 'descriptive' : 'standard';
 }
 
+// 計画の分野順の先頭から開始形式を決める。先頭が記述式の分野なら記述式
+// から始め、択一の分野なら択一から始める。計画の開始形式が記述式のときは
+// そのまま記述式（記述のみの従来動作を変えない）。
+function descriptiveFieldName(qualificationId, fieldId) {
+  const fields = CATALOG[qualificationId]?.fields ?? null;
+  if (!fields || fieldId == null) return null;
+  const entry = fields[fieldId];
+  if (typeof entry === 'string') return entry;
+  if (Array.isArray(entry)) return entry.join(' ');
+  if (entry && typeof entry === 'object') return typeof entry.name === 'string' ? entry.name : null;
+  return null;
+}
+function isDescriptiveField(qualificationId, fieldId) {
+  const name = descriptiveFieldName(qualificationId, fieldId);
+  return typeof name === 'string' && /記述/.test(name);
+}
+function startModeFromPlan(plan, qualificationId, chosenField) {
+  if (plan?.startMode === 'descriptive') return 'descriptive';
+  const first = chosenField ?? (Array.isArray(plan?.orderedFields) && plan.orderedFields.length > 0 ? plan.orderedFields[0] : null);
+  const firstId = typeof first === 'string' ? first : (first && typeof first === 'object' ? first.id ?? null : null);
+  if (firstId != null) return isDescriptiveField(qualificationId, firstId) ? 'descriptive' : 'standard';
+  return plan?.startMode ?? plannedStartMode(qualificationId, plan?.otherNote);
+}
+
 /** qualificationId か資格名から、エンジンの資格の番号を返す（エンジンの資格でなければ受け取った値のまま）。 */
 function catalogQid(v) {
   const t = String(v ?? '').trim();
@@ -545,18 +569,23 @@ async function openDescriptive(env, id, state, now, requested, checkedSpec) {
       parsed.diagrams[block.file], { expirationTtl: SESSION_TTL_S });
     layout.push({ ...block, url: `${base}/v1/diagram/${spec.sha}/${spec.number}/${block.file}` });
   }
+  // 読み込み中に別の記述式が開かれた場合、保存直前の状態を読み直す。
+  // shownAt は完了順に採番し、履歴は最新側へマージする（並行開始の逆転を防ぐ）。
+  const freshNow = Date.now();
+  let fresh = state;
+  try { fresh = await loadSession(env, id, freshNow, null); } catch { fresh = state; }
   const current = {
     ...spec, sourceUrl: spec.url,
     text: cleanDescriptivePageFolios(parsed.text), layout,
     pageNumbers,
     pages: pageNumbers.map(n => ({ page: n, url: `${base}/v1/pageimg/${spec.sha}/p${n}.png` })),
     // 同一ミリ秒に問を開き直しても表示世代を区別する。旧画面の登録を防ぐ。
-    shownAt: Math.max(now, Number(state.descriptiveCurrent?.shownAt || 0) + 1), revealedAt: null,
+    shownAt: Math.max(freshNow, Number(fresh.descriptiveCurrent?.shownAt || 0) + 1, Number(state.descriptiveCurrent?.shownAt || 0) + 1), revealedAt: null,
   };
-  await saveSession(env, id, { ...state, descriptiveCurrent: current,
-    descriptiveHistory: { ...(state.descriptiveHistory ?? {}),
-      [spec.questionId]: { year: spec.year, section: spec.section, number: spec.number, viewedAt: now,
-        viewed: true, gradingMode: 'none' } } }, now);
+  await saveSession(env, id, { ...fresh, descriptiveCurrent: current,
+    descriptiveHistory: { ...(fresh.descriptiveHistory ?? {}),
+      [spec.questionId]: { year: spec.year, section: spec.section, number: spec.number, viewedAt: freshNow,
+        viewed: true, gradingMode: 'none' } } }, freshNow);
   return descriptiveView(current, id);
 }
 
@@ -565,7 +594,8 @@ async function openDescriptive(env, id, state, now, requested, checkedSpec) {
 const lastSessionKey = (lid) => `lrnsess/${lid}`;
 const NO_SESSION_HINT = '出題用のセッションがまだありません。startSession を learnerId（引継ぎID）と sources を付けて1回だけ呼び、返った sessionId を nextQuestion と submitAnswer に使ってください。';
 
-async function resolveSession(env, id, now, validate, { liveOnly = false } = {}) {
+async function resolveSession(env, id, now, validate, { liveOnly = false } = {}, source) {
+  let qlpIssue5Stage = 'direct';
   try {
     return { id, state: await loadSession(env, id, now, validate) };
   } catch (e) {
@@ -579,6 +609,7 @@ async function resolveSession(env, id, now, validate, { liveOnly = false } = {})
       } catch (e) {
         if (validate && (!(e instanceof HttpError) || e.status !== 404)) throw e;
         // 期限切れ：下で引継ぎIDの記録から作り直す
+        qlpIssue5Stage = 'learner-last-session';
       }
     }
     if (lid && !liveOnly) {
@@ -591,7 +622,19 @@ async function resolveSession(env, id, now, validate, { liveOnly = false } = {})
       const qid = catalogIdByName(study?.qualificationName);
       if (qid) return createSession(env, { qualificationId: qid, learnerId: lid }, now, validate);
     }
-    throw new HttpError(404, 'SESSION_NOT_FOUND', NO_SESSION_HINT);
+    // Issue #5 案2: getStudySnapshot (復元) の SESSION_NOT_FOUND では、要求された
+    // セッションIDの形と解決のどの段階で失敗したかを診断記録に残す。挙動は変えない。
+    if (!lid) qlpIssue5Stage = 'no-learner-id';
+    else if (liveOnly) qlpIssue5Stage = 'live-only';
+    else if (qlpIssue5Stage === 'direct') qlpIssue5Stage = 'learner-record';
+    const qlpNotFound = new HttpError(404, 'SESSION_NOT_FOUND', NO_SESSION_HINT);
+    if (source) {
+      const qlpIdText = typeof id === 'string' ? id : '';
+      const qlpDetail = { source, isUuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(qlpIdText), length: qlpIdText.length, prefix8: qlpIdText.slice(0, 8), stage: qlpIssue5Stage };
+      qlpNotFound.issue5 = qlpDetail;
+      try { console.log('[issue5-log]', 'snapshot-not-found', JSON.stringify(qlpDetail)); } catch (e) {}
+    }
+    throw qlpNotFound;
   }
 }
 
@@ -1146,6 +1189,11 @@ async function studyStartedInThisChat(env, lid) {
   return started > 0 && started >= opened;
 }
 
+async function planStartedInThisChat(env, state) {
+  if (!state || !state.learnerId) return false;
+  if (!Array.isArray(state.plan?.orderedFields) || state.plan.orderedFields.length === 0) return false;
+  return studyStartedInThisChat(env, state.learnerId);
+}
 /** 初期診断（アプリ）の1歩：start＝各分野から年度の違う過去問を選んで1問目を返す／answer＝採点し、次の問か結果を返す。AIは使わない */
 async function diagStep(env, id, state0, now, b) {
   const cat = Object.values(CATALOG).find((c) => c.qualificationId === state0.qualificationId) ?? CATALOG[state0.qualificationId];
@@ -1295,9 +1343,10 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
   let state = state0;
   // アプリでは、このチャットで学習を開始（startStudy）するまで出題しない（学習計画の確認を飛ばさせない）
   if (env.QLP_WIDGET && state.learnerId && !(await studyStartedInThisChat(env, state.learnerId))) {
-    // 引継ぎ直後は初回用の試験概要へ戻さず、何度呼んでも同じ再開画面を返す。
-    if (state.resumePending) return resumeReadyView(id, state);
-    return { status: 'needPlan', screen: NEED_PLAN, howToProceed: PLAN_STEPS, planMenu: PLAN_MENU, onboarding: onboardingSteps(state.qualificationId), overview: await libraryOverview(env, state.qualificationId, now), learnerId: state.learnerId };
+    // handover resume tap = start in this chat.
+    if (state.resumePending && state.handoverImported && clearTopic) { await startDirectStudy(env, state, now); state = { ...state, resumePending: false, handoverImported: false }; await saveSession(env, id, state, now); }
+    else if (state.resumePending) return resumeReadyView(id, state);
+    else return { status: 'needPlan', screen: NEED_PLAN, howToProceed: PLAN_STEPS, planMenu: PLAN_MENU, onboarding: onboardingSteps(state.qualificationId), overview: await libraryOverview(env, state.qualificationId, now), learnerId: state.learnerId };
   }
   // 未回答の公式問が先に画面へ出ていた既存セッションだけは、その問を回答できるまで保護。
   // この例外は新規の公式問題を発行せず、現在問を読取再表示するだけ。
@@ -1624,6 +1673,15 @@ async function restoreStudyView(env, id, state, now) {
       published.menu?.body && published.menu.sessionId === id)
     return { ...identity, status:'menu', menu:published.menu,
       explanationQuestionId:published.questionId, restored:true };
+  // Issue #5: a plan saved and started in this chat opens its first question directly.
+  // The resume menu and the source-ready idle screen must not intercept it, even when the restored session already has progress.
+  console.log("[issue5-log] restore-study-view", JSON.stringify({ sessionId: id, learnerId: state.learnerId, resumePending: !!state.resumePending, planFields: state.plan?.orderedFields ?? null, historyCount: Object.keys(state.history ?? {}).length, descriptiveCurrent: !!state.descriptiveCurrent, overviewOnly: !!(cat && cat.overviewOnly) }));
+  if (await planStartedInThisChat(env, state)) {
+    const startedState = { ...state, resumePending: false };
+    await saveSession(env, id, startedState, now);
+    console.log("[issue5-log] restore-plan-start", JSON.stringify({ sessionId: id, learnerId: state.learnerId }));
+    return { ...(await nextView(env, id, startedState, now, {})), restored: true };
+  }
   if (state.resumePending && state.learnerId && !(await studyStartedInThisChat(env, state.learnerId))) {
     // iOSのツール記述が旧版のままでも、既存のrestoreStudyViewから再開ボタンを確実に描画できる。
     return { ...resumeReadyView(id, state), restored: true };
@@ -1978,12 +2036,19 @@ async function route(request, env, url, now) {
     });
     const learnerId = selectedLearner.learnerId;
     await gateEnter(env, learnerId, b.accessCode, now);
-    await env.STORE.put(studyOpenKey(learnerId), String(now), { expirationTtl: STUDY_TTL_S });
+  // Judge a just-started plan study before stamping the open time.
+  const startedInThisChat = await studyStartedInThisChat(env, learnerId);
+  const restored = given ? await sessionFromLearner(env, learnerId, now) : null;
+  const restoredHasProgress = !!restored && (Object.keys(restored.state.history ?? {}).length > 0 || !!restored.state.descriptiveCurrent || !!pendingLabel(restored.state));
+  const restoredHasPlan = !!restored && Array.isArray(restored.state.plan?.orderedFields) && restored.state.plan.orderedFields.length > 0;
+  const justStartedPlan = startedInThisChat && restored && restored.state.qualificationId === b.qualificationId && restoredHasPlan && !restoredHasProgress;
+  if (!justStartedPlan) await env.STORE.put(studyOpenKey(learnerId), String(now), { expirationTtl: STUDY_TTL_S });
     // 再開のときに startSession が呼ばれても、これまでの記録を消さずに続ける
-    const restored = given ? await sessionFromLearner(env, learnerId, now) : null;
     if (restored && restored.state.qualificationId === b.qualificationId) {
-      restored.state = { ...restored.state, resumePending: true };
-      await saveSession(env, restored.id, restored.state, now);
+      if (!justStartedPlan) {
+        restored.state = { ...restored.state, resumePending: true, handoverImported: false };
+        await saveSession(env, restored.id, restored.state, now);
+      }
       await bindChatStudy(env, chatId, b.qualificationId, learnerId, restored.id, previousSessionId);
       const overviewOnly = Object.values(CATALOG).some((c) => c.qualificationId === b.qualificationId && c.overviewOnly);
       if (!overviewOnly) {
@@ -1998,6 +2063,10 @@ async function route(request, env, url, now) {
         await activateChatStudy(env, learnerId, b.qualificationId, studyId);
         const view = await nextView(env, restored.id, directState, now, { want: directWanted });
         return json(201, { ...view, sessionId: restored.id, learnerId, studyId });
+      }
+      if (justStartedPlan) {
+        const view = await nextView(env, restored.id, restored.state, now, {});
+        return json(201, { ...view, sessionId: restored.id, learnerId });
       }
       return json(201, { ...resumeReadyView(restored.id, restored.state),
         job: overviewOnly ? null : jobView(await progress(env, sessionJobId(restored.state), now)),
@@ -2062,15 +2131,24 @@ async function route(request, env, url, now) {
     if (explicitStartMode === 'descriptive' && state.qualificationId !== 'land_surveyor')
       throw new HttpError(400, 'PLAN_START_MODE_UNSUPPORTED');
     const startMode = explicitStartMode ?? plannedStartMode(state.qualificationId, otherNote);
+const formatPref = b.questionPreference ?? (startMode === 'descriptive' ? 'descriptive' : 'any');
+if (!['any', 'multiple_choice', 'descriptive'].includes(formatPref)) throw new HttpError(400, 'PLAN_QUESTION_PREFERENCE_INVALID');
+const formatDistRaw = b.formatDistribution;
+if (formatDistRaw !== undefined && formatDistRaw !== null && (!Array.isArray(formatDistRaw) || formatDistRaw.length !== 2 ||
+  formatDistRaw.some((x) => !Number.isInteger(x) || x < 0 || x > 100) || formatDistRaw[0] + formatDistRaw[1] !== 100)) {
+  throw new HttpError(400, 'PLAN_FORMAT_DISTRIBUTION_INVALID');
+}
+const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...formatDistRaw] : null;
     // 検証・版管理・3問セットの扱いは engine の updatePlan に集約する（明示した分野順を重みより優先）
     let updated;
     try {
       updated = updatePlan(state, {
         qualificationId: b.qualificationId != null ? catalogQid(b.qualificationId) : undefined,
         orderedFields: ordered,
-        questionPreference: b.questionPreference ?? (startMode === 'descriptive' ? 'descriptive' : 'any'),
+    questionPreference: formatPref,
         questionPreferenceScope: b.questionPreferenceScope ?? 'new',
         extra: { methodChoice, methodDistribution: dist ?? null, reviewPreset: preset,
+      formatDistribution: formatDist ?? null,
           reviewIntervalsMinutes: preset === 'custom' ? [...raw] : REVIEW_PATTERNS[preset].days.map((d) => d * 1440),
           otherNote, startMode },
       }, { fieldIds, now });
@@ -2081,10 +2159,14 @@ async function route(request, env, url, now) {
     const nextPlan = updated.plan;
     // 計画を改めて承認したときは、前回の自由入力論点に拘束されない。
     await saveSession(env, id, { ...updated, activeTopic: null }, now);
+    var savedKeyShape = qlpKeyShape(id);
+    var rawKeyShape = qlpKeyShape(parts[2]);
+    issue5Log('plan-save', { isUuid: savedKeyShape.isUuid, length: savedKeyShape.length, prefix8: savedKeyShape.prefix8, rawIsUuid: rawKeyShape.isUuid, rawLength: rawKeyShape.length, rawPrefix8: rawKeyShape.prefix8, keyMatchesRaw: id === parts[2], hasStartMode: startMode != null, startMode: startMode ?? null, questionPreference: formatPref ?? null, firstOrderedField: Array.isArray(ordered) && ordered.length > 0 ? ordered[0] : null, hasOrderedFields: Array.isArray(ordered) && ordered.length > 0, orderedFieldCount: Array.isArray(ordered) ? ordered.length : 0 });
     return json(200, { status: 'planSaved', sessionId: id, orderedFields: ordered.map((f) => cat.fields[f]),
       methodChoice, reviewPreset: preset, reviewIntervalsMinutes: nextPlan.reviewIntervalsMinutes,
       qualificationId: state.qualificationId, startMode, planRevision: nextPlan.revision,
-      questionPreference: nextPlan.questionPreference ?? 'any' });
+    questionPreference: nextPlan.questionPreference ?? 'any',
+    formatDistribution: nextPlan.formatDistribution ?? null });
   }
 
   // 記述式の独立経路。自動採点・正答PDFの結合・択一履歴の変更を行わない。
@@ -2318,7 +2400,7 @@ async function route(request, env, url, now) {
         savedState.confirmation || savedState.itemMode || savedState.aiDiag || Object.keys(savedState.history ?? {}).length > 0;
       return json(200, { status: progressed ? 'restoreNotCurrent' : 'noPublishedExplanation', sessionId:id });
     }
-    let { id, state } = await resolveSession(env, parts[2], now);
+    let { id, state } = await resolveSession(env, parts[2], now, undefined, undefined, 'getStudySnapshot');
     // 古い画面のIDで戻ってきても、同じ学習者の最新の進行位置を優先する。
     const latestId = state.learnerId ? await env.STORE.get(lastSessionKey(state.learnerId)) : null;
     // 3連続誤答による強制確認が有効な元セッションは、新しい誤起動セッションが
@@ -2904,9 +2986,20 @@ async function route(request, env, url, now) {
   }
 
   // 学習の開始：時刻はエンジンが取る（AIに推測させない）。引継ぎIDごとの累計学習時間も返す
-  if (method === 'POST' && url.pathname === '/v1/study/start') {
+  // TEMPORARY Issue #5 verification logging (remove after real-device check).
+// Logs only non-secret resume request fields. Never log passphrases, tokens, or handoff text.
+// Symptom A diagnosis (verification only): record only the shape of a session key, never its value.
+function qlpKeyShape(value) {
+  var text = typeof value === 'string' ? value : '';
+  return { isUuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text), length: text.length, prefix8: text.slice(0, 8) };
+}
+function issue5Log(event, fields) { try { console.log('[issue5-log]', event, JSON.stringify(fields)); } catch (e) {} }
+if (method === 'POST' && url.pathname === '/v1/study/start') {
     const b = await body(request);
-    const qualificationId = catalogIdByName(b.qualificationName);
+    issue5Log('study-start', { qualificationName: b?.qualificationName ?? null, sessionId: b?.sessionId ?? null,
+      hasQuestionPreference: !!b && 'questionPreference' in b, questionPreference: b?.questionPreference ?? null,
+      hasStartMode: !!b && 'startMode' in b, startMode: b?.startMode ?? null });
+    const qualificationId = catalogQid(b.qualificationName);
     const chatId = hostChatKey(request);
     const currentChat = await readChatStudy(env, chatId);
     const given = validLearnerId(b.learnerId);
@@ -2933,6 +3026,10 @@ async function route(request, env, url, now) {
     if (priorStudy?.learnerId === given && priorStudy.endedAt == null) {
       const sid = b.sessionId || currentChat?.sessionId || await env.STORE.get(lastSessionKey(given));
       const active = sid ? await loadSession(env, sid, now) : null;
+  var replayKeyShape = qlpKeyShape(sid);
+  const requestedSession = b.sessionId || currentChat?.sessionId || null;
+  const requestedKeyShape = qlpKeyShape(requestedSession);
+  issue5Log('study-start-plan', { replay: true, isUuid: replayKeyShape.isUuid, length: replayKeyShape.length, prefix8: replayKeyShape.prefix8, requestedIsUuid: requestedKeyShape.isUuid, requestedLength: requestedKeyShape.length, requestedPrefix8: requestedKeyShape.prefix8, sessionMatchesRequested: requestedSession ? sid === requestedSession : null, sessionFound: !!active, planFound: !!active?.plan, planStartMode: active?.plan?.startMode ?? null, firstOrderedField: Array.isArray(active?.plan?.orderedFields) && active.plan.orderedFields.length > 0 ? active.plan.orderedFields[0] : null, hasOrderedFields: Array.isArray(active?.plan?.orderedFields) && active.plan.orderedFields.length > 0, orderedFieldCount: Array.isArray(active?.plan?.orderedFields) ? active.plan.orderedFields.length : 0 });
       if (active?.learnerId !== given || active?.qualificationId !== qualificationId)
         throw new HttpError(409, 'STUDY_SESSION_MISMATCH');
       const profile = await env.STORE.get(learnerProfileKey(given), 'json');
@@ -2940,10 +3037,10 @@ async function route(request, env, url, now) {
       const t = jst(priorStudy.startedAt);
       const total = (await env.STORE.get(timeKey(given), 'json'))?.minutes ?? 0;
       const names = Object.values(CATALOG).find((c) => c.qualificationId === qualificationId)?.fields ?? {};
-      return json(200, { studyId: priorStudyId, learnerId: given, qualificationId,
+      await env.STORE.put(studyStartKey(given), String(now), { expirationTtl: STUDY_TTL_S }); if (sid) await env.STORE.put(studySessionKey(given), sid, { expirationTtl: STUDY_TTL_S }); await activateChatStudy(env, given, qualificationId, priorStudyId); return json(200, { studyId: priorStudyId, learnerId: given, qualificationId,
         sessionId: sid, replayed: true, resumed: true, startDate: t.date, startTime: t.time,
         totalMinutes: total, pendingQuestion: pendingLabel(savedState),
-        startMode: active.plan?.startMode === 'descriptive' ? 'descriptive' : 'standard',
+        startMode: startModeFromPlan(active.plan, active.qualificationId, null),
         display: `📚 学習開始｜${t.time}\n🔑 引継ぎID：${given}（別のチャットやAIで続けるときに使います）${total > 0 ? `\n📊 これまでの累計学習時間：${formatTotal(total)}` : ''}`,
         itemMenu: ITEM_MENU, howToShow: ITEM_HOW, learnerStage: profile?.stage ?? null,
         explainHow: explainHow({ stage: profile?.stage, weak: weakFields(savedState?.history, names) }) });
@@ -2953,8 +3050,7 @@ async function route(request, env, url, now) {
     const learnerId = qualificationId
       ? (await selectQualificationLearner(env.STORE, {
         suppliedId: given, qualificationId, createId:newLearnerId,
-        savedQualification:originalSaved?.qualificationId
-          ? (catalogFor(originalSaved.qualificationId)?.qualificationId ?? originalSaved.qualificationId) : null, now,
+    savedQualification: originalSaved?.qualificationId ? catalogQid(originalSaved.qualificationId) : null, now,
       })).learnerId
       : (given ?? newLearnerId());
     const study = newStudy({ qualificationName: b.qualificationName, learnerId, now });
@@ -2973,9 +3069,12 @@ async function route(request, env, url, now) {
     if (activeSessionId) {
       try {
         const active = await loadSession(env, activeSessionId, now);
+    var startKeyShape = qlpKeyShape(activeSessionId);
+    const requestedSession = b.sessionId || currentChat?.sessionId || null;
+    const requestedKeyShape = qlpKeyShape(requestedSession);
+    issue5Log('study-start-plan', { replay: false, isUuid: startKeyShape.isUuid, length: startKeyShape.length, prefix8: startKeyShape.prefix8, requestedIsUuid: requestedKeyShape.isUuid, requestedLength: requestedKeyShape.length, requestedPrefix8: requestedKeyShape.prefix8, sessionMatchesRequested: requestedSession ? activeSessionId === requestedSession : null, sessionFound: !!active, planFound: !!active?.plan, planStartMode: active?.plan?.startMode ?? null, firstOrderedField: Array.isArray(active?.plan?.orderedFields) && active.plan.orderedFields.length > 0 ? active.plan.orderedFields[0] : null, hasOrderedFields: Array.isArray(active?.plan?.orderedFields) && active.plan.orderedFields.length > 0, orderedFieldCount: Array.isArray(active?.plan?.orderedFields) ? active.plan.orderedFields.length : 0 });
         if (active.qualificationId === qualificationId) {
-          startMode = ['standard','descriptive'].includes(active.plan?.startMode)
-            ? active.plan.startMode : plannedStartMode(active.qualificationId, active.plan?.otherNote);
+          startMode = startModeFromPlan(active.plan, active.qualificationId, null);
         }
         await saveSession(env, activeSessionId, {
           ...active, resumePending: false, reviewPacing: { initialServed: 0, newAnswered: 0, sinceReview: 0 },
@@ -3252,6 +3351,9 @@ async function route(request, env, url, now) {
     let state;
     try {
       state = importHandoff(b.handoff, { now });
+      issue5Log('handoff-import', { qualificationId: state?.qualificationId ?? null, learnerId: state?.learnerId ?? null,
+        planStartMode: state?.plan?.startMode ?? null, planQuestionPreference: state?.plan?.questionPreference ?? null,
+        hasOrderedFields: Array.isArray(state?.plan?.orderedFields) });
     } catch (e) {
       // AIは引継ぎデータを要約したり、IDだけを渡したり、太字や記号で囲んだりするので、それらしい文字列を順に確かめる
       let saved = null;
@@ -3289,7 +3391,7 @@ async function route(request, env, url, now) {
     }
     if (state.learnerId || b.sources) job = await progress(env, sessionJobId(state), now);
     const id = crypto.randomUUID();
-    state = { ...state, resumePending: true };
+    state = { ...state, resumePending: true, handoverImported: true };
     await saveSession(env, id, state, now);
     if (state.learnerId) {
       await env.STORE.put(lastSessionKey(state.learnerId), id, { expirationTtl: SESSION_TTL_S });

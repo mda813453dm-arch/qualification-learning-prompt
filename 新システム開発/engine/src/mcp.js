@@ -278,13 +278,14 @@ export const TOOLS = [
         otherNote: { type: 'string', maxLength: 300 },
         startMode: { type: 'string', enum: ['standard','descriptive'] },
         questionPreference: { type: 'string', enum: ['any','multiple_choice','descriptive'] },
+    formatDistribution: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 100 } },
         questionPreferenceScope: { type: 'string', enum: ['new','all'] },
       },
     },
     api: (a) => ['POST', `/v1/sessions/${encodeURIComponent(a.sessionId)}/plan`,
       { orderedFields: a.orderedFields, methodChoice: a.methodChoice,
         reviewPreset: a.reviewPreset, reviewIntervalsMinutes: a.reviewIntervalsMinutes, methodDistribution: a.methodDistribution, otherNote: a.otherNote, startMode: a.startMode,
-        questionPreference: a.questionPreference, questionPreferenceScope: a.questionPreferenceScope }],
+    questionPreference: a.questionPreference, questionPreferenceScope: a.questionPreferenceScope, formatDistribution: a.formatDistribution }],
   },
   {
     name: 'redisplayQuestion',
@@ -1146,6 +1147,7 @@ export async function handleRpc(msg, callApi, { widget = false, baseUrl = '' } =
           structuredContent: view, _meta: { qlp: { ...res.body, at: Date.now() } } });
       }
       if (widget && tool.name === 'importHandoff') console.info(JSON.stringify({event:'widget_handoff_import_called',version:WIDGET_VERSION,status:res.status,successful:res.status < 400}));
+  if (widget && tool.name === 'importHandoff') { try { const _hb = typeof res.body === 'string' ? JSON.parse(res.body) : res.body; console.log('[issue5-log]', 'handoff-import', JSON.stringify({ sessionId: _hb?.sessionId ?? null, learnerId: _hb?.learnerId ?? null, qualificationName: _hb?.qualificationName ?? null, hasHandoff: typeof args?.handoff === 'string' && args.handoff.length > 0, status: res.status, successful: res.status < 400 })); } catch (e) {} }
       // アプリでは、資格名を受けたらすぐ試験概要と免除・学習状況のボタンを画面に出す（AIが次に nextQuestion を呼ぶのに頼らない）
       if (widget && tool.name === 'startSession' && res.status < 400 && res.body?.sessionId && res.body.status !== 'resumeReady') {
         // 現行エンジンは最初の応答へ導入画面を含める。余分な nextQuestion を呼ばず1回で表示する。

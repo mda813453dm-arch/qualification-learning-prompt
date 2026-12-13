@@ -12,5 +12,12 @@
   "dependencies": {
     "@google-cloud/firestore": "9.3.1",
     "@google-cloud/storage": "8.4.0"
-  }
+  },
+  "version": "1.0.0",
+  "description": "AIアプリから呼ばれる学習エンジン。出題順・正誤・復習・次問はここで決め、AIは返ってきた内容を表示するだけにする （AI裁量排除、文書61）。Google Cloud の Cloud Run で動き、保存は Firestore（分解結果・セッション）と Cloud Storage（図のPNG）を使う（方針7：2026年10月15日、Cloudflare から Google へ統一）。",
+  "main": "index.js",
+  "directories": {
+    "test": "test"
+  },
+  "keywords": []
 }

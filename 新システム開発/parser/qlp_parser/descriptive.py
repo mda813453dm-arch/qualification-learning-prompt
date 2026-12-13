@@ -177,6 +177,40 @@ def _figure_confidence(page, box):
     return False
 
 
+FIG_LINE_SNAP = 2.0
+
+
+def _expand_figure_clip_to_whole_lines(page, clip):
+    """Widen a figure clip just enough to include whole text lines when a
+    clip edge cuts through one, vertically and horizontally. Only the
+    rendered image changes: the text-exclusion rect and the layout order
+    keep the original clip, so extracted question text is unchanged. Lines
+    fully inside or outside the clip are untouched, and a line is only
+    pulled in on the side the clip already cuts through."""
+    import fitz
+
+    x0, x1, y0, y1 = clip.x0, clip.x1, clip.y0, clip.y1
+    for block in page.get_text("dict").get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            box = fitz.Rect(line["bbox"])
+            if box.width * box.height <= 0:
+                continue
+            if box.x1 > clip.x0 and box.x0 < clip.x1:
+                if box.y0 < clip.y0 < box.y1:
+                    y0 = min(y0, box.y0 - FIG_LINE_SNAP)
+                if box.y0 < clip.y1 < box.y1:
+                    y1 = max(y1, box.y1 + FIG_LINE_SNAP)
+            if box.y1 > clip.y0 and box.y0 < clip.y1:
+                if box.x0 < clip.x0 < box.x1:
+                    x0 = min(x0, box.x0 - FIG_LINE_SNAP)
+                if box.x0 < clip.x1 < box.x1:
+                    x1 = max(x1, box.x1 + FIG_LINE_SNAP)
+    return fitz.Rect(max(page.rect.x0, x0), max(page.rect.y0, y0),
+                     min(page.rect.x1, x1), min(page.rect.y1, y1))
+
+
 def structured_descriptive(doc, nums):
     """PDF原本と座標領域を照合し、文章・表・図だけを独立した順序付きブロックにする。
 
@@ -236,7 +270,9 @@ def structured_descriptive(doc, nums):
         if num > 20:
             raise DescriptiveError("DESCRIPTIVE_TOO_MANY_FIGURES")
         fname = f"f{num}.png"
-        pix = page.get_pixmap(clip=clip, matrix=fitz.Matrix(3, 3), alpha=False)
+        # Render only: widen the clip to whole text lines when an edge cuts one.
+        render_clip = _expand_figure_clip_to_whole_lines(page, clip)
+        pix = page.get_pixmap(clip=render_clip, matrix=fitz.Matrix(3, 3), alpha=False)
         images[fname] = base64.b64encode(pix.tobytes("png")).decode("ascii")
         slots.append((page_num, clip.y0, clip.x0, "figure", {
             "kind": "figure", "file": fname, "page": page_num

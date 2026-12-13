@@ -16,7 +16,14 @@ export function widgetHtml() {
   // A stale host initial tool result is not authoritative for the same active study.
   // Check only a literal current session ID; don't look up learner/session aliases.
   var pendingStartupNeedPlan = null, startupNeedPlanCheck = null, startupBridgeFailed = false;
-  function startupRestorePaused(){
+  function startupSnapshotAction(view, sid){
+if (!view || view.sessionId !== sid) return 'pause';
+if (view.status === 'menu' && view.explanationQuestionId && view.menu && view.menu.kind === 'next' && view.menu.sessionId === sid && view.menu.body) return 'renderView';
+if (view.status === 'noPublishedExplanation') return 'renderOnboarding';
+if (view.status === 'restoreNotCurrent') return 'restoreFull';
+return 'pause';
+}
+function startupRestorePaused(){
     if (hasView) return;
     hasView = true;
     app.innerHTML = '<div class="notice" role="alert">現在の学習画面を照合できませんでした。学習記録を変更せず、表示を止めています。</div>';
@@ -75,7 +82,11 @@ export function widgetHtml() {
         render(view);
       } else if (view?.status === 'noPublishedExplanation') {
         render(data);  // Genuine onboarding on the exact same existing session is unchanged.
-      } else startupRestorePaused();
+      } else if (startupSnapshotAction(view, sid) === 'restoreFull') {
+Promise.resolve().then(function(){ return callTool('getStudySnapshot', {sessionId: sid}); }).then(function(full){
+if (full && full.sessionId === sid && stillCurrent()) render(full); else startupRestorePaused();
+}).catch(function(){ startupRestorePaused(); });
+} else startupRestorePaused();
     }).catch(function(){
       if (startupNeedPlanCheck === check && !hasView && !locked) startupRestorePaused();
     }).finally(function(){
