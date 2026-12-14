@@ -4005,7 +4005,7 @@ function effectivePlanFormat(d, ov){
 // A descriptive-first plan (pure descriptive, or mix starting with descriptive)
 // starts with the descriptive question for its first field, not with MC.
   var planFormat = effectivePlanFormat(draftPlan(), onboardOv || ov);
-  if (shouldStartWithDescriptive(planFormat, landSurveyor)) {
+  if ((r && r.startMode === 'descriptive') || shouldStartWithDescriptive(planFormat, landSurveyor)) {
     var firstDescNumber = descriptivePlanFirstNumber() || descriptiveScopeNumber(field);
     if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025); return; }
     studyField = '午後の部（土地・建物の記述）'; saveIds(); showDescriptiveMenu(2025);
