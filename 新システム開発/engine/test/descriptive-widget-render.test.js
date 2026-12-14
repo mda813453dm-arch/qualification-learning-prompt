@@ -85,7 +85,7 @@ test('土地家屋調査士は計画の決定後に形式選択の画面を出�
   assert.doesNotMatch(source,/landMcStart/,'計画の決定後に択一式を選ぶ画面は出さない');
   assert.doesNotMatch(source,/開始する問題形式/,'計画の決定後に形式選択の画面は出さない');
   assert.match(source,/effectivePlanFormat\(draftPlan\(\)/,'計画で決めた形式で開始する');
-  assert.match(source,/planFormat\.questionPreference === 'descriptive'/,'記述のみの計画は記述式へ進む');
+  assert.match(source,/shouldStartWithDescriptive\(planFormat, landSurveyor\)/,'記述のみの計画は記述式へ進む');
   assert.match(source,/descriptiveScopeNumber\(chosenField\)/,'記述式の分野を選んだ場合は分野で振り分ける');
   assert.match(source,/showDescriptiveMenu\(2025\)/);
   assert.ok(source.lastIndexOf('startMultipleChoice();') > 0,'択一式・ミックスの計画は択一式から始める');

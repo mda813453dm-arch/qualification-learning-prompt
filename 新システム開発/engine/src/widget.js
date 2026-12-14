@@ -1198,6 +1198,12 @@ a{color:inherit}
   var attachmentPollGeneration = 0;
   var customsPollGeneration = 0;
   var licensedConsentSessionId = null;
+  function isDescriptiveRedraw(data, currentSessionId) {
+  if (!data) return false;
+  var sid = data.sessionId || '';  if (data.status !== 'descriptiveQuestion' && data.status !== 'descriptiveReveal' && data.status !== 'descriptiveActions') return false;
+  if (sid && currentSessionId && sid !== currentSessionId) return false;
+  return true;
+}
   function render(data){
     if (sourceManagerOpen && data?.restored) return;
     // まだ答えていない公式問へ、直前の誤答に紐づく古い必須補強通知を
@@ -1215,7 +1221,7 @@ a{color:inherit}
       var previousSession = state.sessionId;
       if (sid && !hasView) claimFirstFrame(sid, true);
       // 先に開いた枠へ後から通知が届いても、回答中の問題を受領メッセージで消さない。
-      if (hasView && state.question && !state.answered) return;
+      if (hasView && state.question && !state.answered && !isDescriptiveRedraw(data, state.sessionId)) return;
       if (sid && !claimFirstFrame(sid, false)) { lockOld(); return; }
       if (sid && previousSession && previousSession !== sid) { state.privateLicensedUpload = false; licensedConsentSessionId = null; }
       if (sid) { state.sessionId = sid; saveIds(); }
@@ -3958,6 +3964,10 @@ function effectivePlanFormat(d, ov){
     }
   }
   // 学習開始（U09）と項目開始（U07）：開始時刻・今回の位置・目的・理由・全体の進捗を見せ、この分野の進め方をボタンで選んでもらう
+  function shouldStartWithDescriptive(planFormat, isLandSurveyor) {
+  if (!isLandSurveyor || !planFormat) return false;
+  return !!planFormat.descriptiveFirst;
+}
   function itemStart(r, learner, choice){
     var ov = onboardOv || {};
     var plannedFields = draftPlan().orderedFields;
@@ -3992,12 +4002,11 @@ function effectivePlanFormat(d, ov){
       showDescriptiveMenu(2025, descriptiveScopeNumber(chosenField));
       return;
     }
-  // 問題形式は学習計画で決まっているため、計画の決定後に形式を選び直す画面は出さない。
-  // 記述のみの計画は記述式の年度・問題選択へ進み、それ以外は択一式から始める。
-  // ミックスの計画は択一式から始め、記述式は学習中のメニューから選べる。
+// A descriptive-first plan (pure descriptive, or mix starting with descriptive)
+// starts with the descriptive question for its first field, not with MC.
   var planFormat = effectivePlanFormat(draftPlan(), onboardOv || ov);
-  if (landSurveyor && planFormat.questionPreference === 'descriptive') {
-    var firstDescNumber = descriptiveScopeNumber(field);
+  if (shouldStartWithDescriptive(planFormat, landSurveyor)) {
+    var firstDescNumber = descriptivePlanFirstNumber() || descriptiveScopeNumber(field);
     if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025); return; }
     studyField = '午後の部（土地・建物の記述）'; saveIds(); showDescriptiveMenu(2025);
     return;
