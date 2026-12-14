@@ -3075,9 +3075,31 @@ if (method === 'POST' && url.pathname === '/v1/study/start') {
     const requestedSession = b.sessionId || currentChat?.sessionId || null;
     const requestedKeyShape = qlpKeyShape(requestedSession);
     issue5Log('study-start-plan', { replay: false, isUuid: startKeyShape.isUuid, length: startKeyShape.length, prefix8: startKeyShape.prefix8, requestedIsUuid: requestedKeyShape.isUuid, requestedLength: requestedKeyShape.length, requestedPrefix8: requestedKeyShape.prefix8, sessionMatchesRequested: requestedSession ? activeSessionId === requestedSession : null, sessionFound: !!active, planFound: !!active?.plan, planStartMode: active?.plan?.startMode ?? null, firstOrderedField: Array.isArray(active?.plan?.orderedFields) && active.plan.orderedFields.length > 0 ? active.plan.orderedFields[0] : null, hasOrderedFields: Array.isArray(active?.plan?.orderedFields) && active.plan.orderedFields.length > 0, orderedFieldCount: Array.isArray(active?.plan?.orderedFields) ? active.plan.orderedFields.length : 0 });
-        if (active.qualificationId === qualificationId) {
-          startMode = startModeFromPlan(active.plan, active.qualificationId, null);
-        }
+          const planFound = Boolean(active && active.plan);
+          const planQid = active
+            ? catalogQid(active.plan?.qualificationId
+            || active.qualificationId) : null;
+          const qidMatched = Boolean(qualificationId && planQid
+            && qualificationId === planQid);
+          const qidRawMatched = active?.qualificationId
+            === qualificationId;
+          const qidDiffers = Boolean(qualificationId && planQid
+            && qualificationId !== planQid);
+          // Issue #5: the saved plan is authoritative for
+          // this session study. The old exact-match gate
+          // dropped a descriptive plan to standard, so use
+          // the plan whenever one was found, unless it
+          // clearly belongs to a different qualification.
+          if (planFound && !qidDiffers) {
+            startMode = startModeFromPlan(active.plan,
+              active.qualificationId, null);
+          }
+          issue5Log('study-start-plan', {
+            responseStartMode: startMode,
+            qualificationIdMatched: qidMatched,
+            qualificationIdRawMatched: qidRawMatched,
+            planQualificationId: active?.plan?.qualificationId ?? null,
+          });
         await saveSession(env, activeSessionId, {
           ...active, resumePending: false, reviewPacing: { initialServed: 0, newAnswered: 0, sinceReview: 0 },
         }, now);

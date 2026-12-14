@@ -3872,6 +3872,14 @@ function effectivePlanFormat(d, ov){
     }
     error.textContent = message;
   }
+function planFirstFieldIsDescriptive(plan) {
+  var first = plan && Array.isArray(plan.orderedFields)
+    ? String(plan.orderedFields[0] || "") : "";
+  if (!first) return false;
+  if (first.indexOf("\u8a18\u8ff0") !== -1) return true;
+  try { return descriptiveScopeNumber(first) != null; }
+  catch (_) { return false; }
+}
   async function startStudyNow(name, learner, choice){
     // Touch/pointer compatibility on Android may dispatch more than one click.
     if (studyStartPending) return;
@@ -3900,7 +3908,12 @@ function effectivePlanFormat(d, ov){
       var r = await callTool('startStudy', { qualificationName: name, learnerId: learner, sessionId: state.sessionId });
       if (!r || r.error || !r.studyId) throw new Error('STUDY_START_FAILED');
       if (choice?.mode !== 'review' && (saved.startMode === 'descriptive' || r.startMode === 'descriptive')) {
-        if (saved.startMode !== 'descriptive' || r.startMode !== 'descriptive') throw new Error('DESCRIPTIVE_START_NOT_CONFIRMED');
+      // Issue #5: one side saying descriptive is enough
+      // when the saved plan starts with a descriptive field.
+      if (!planFirstFieldIsDescriptive(draft)
+        && (saved?.startMode !== "descriptive"
+        || r.startMode !== "descriptive"))
+        throw new Error("DESCRIPTIVE_START_NOT_CONFIRMED");
         studyLid = r.learnerId || learner;
         currentStudyId = r.studyId || currentStudyId;
         studyField = choice?.mode === 'topic' ? '記述式（希望：' + choice.topic + '）' : '午後の部（土地・建物の記述）';
@@ -3939,6 +3952,29 @@ function effectivePlanFormat(d, ov){
       completed = true;
       itemStart(r, learner, choice);
     } catch (e) {
+    // Issue #5: a descriptive-first plan must never land
+    // on a multiple-choice snapshot as its first screen.
+      var failedPlan = (typeof draft !== "undefined" && draft)
+        || (choice && choice.plan) || null;
+      var failedDescriptive = failedPlan
+        && planFirstFieldIsDescriptive(failedPlan)
+        && (failedPlan.startMode === "descriptive"
+        || (typeof saved !== "undefined"
+        && saved && saved.startMode === "descriptive")
+        || (typeof requestedDescriptive !== "undefined"
+        && requestedDescriptive));
+      if (failedDescriptive) {
+      try {
+        var failedFirstNumber = descriptivePlanFirstNumber();
+        if (failedFirstNumber) {
+          await openDescriptiveByNumber(failedFirstNumber, 2025);
+          completed = true;
+          return;
+        }
+      } catch (_) {}
+      try { showDescriptiveMenu(2025, null); completed = true; return; }
+      catch (_) {}
+    }
       // The POST may already have succeeded before the mobile bridge failed.
       // Read only the current session; never start or grade again automatically.
       if (startWasSent && state.sessionId) {

@@ -34,7 +34,7 @@ function loadWidgetFunctions(names) {
 }
 
 async function runWidgetPlanStart(choice) {
-  const helpers = loadWidgetFunctions(['startStudyNow', 'effectivePlanFormat', 'descriptiveMorningExempt', 'descriptivePlanFirstNumber', 'descriptivePlanNumbers', 'descriptiveScopeNumber', 'descriptiveTopicYear', 'descriptiveTopicNumber', 'descriptiveTopicYearInfo', 'hasDescriptiveFormat', 'firstOrderedFieldIsDescriptive', 'wantsDescriptiveFirst', 'openDescriptiveByNumber']);
+  const helpers = loadWidgetFunctions(['startStudyNow', 'planFirstFieldIsDescriptive', 'effectivePlanFormat', 'descriptiveMorningExempt', 'descriptivePlanFirstNumber', 'descriptivePlanNumbers', 'descriptiveScopeNumber', 'descriptiveTopicYear', 'descriptiveTopicNumber', 'descriptiveTopicYearInfo', 'hasDescriptiveFormat', 'firstOrderedFieldIsDescriptive', 'wantsDescriptiveFirst', 'openDescriptiveByNumber']);
   const calls = [];
   const rendered = [];
   const menus = [];
