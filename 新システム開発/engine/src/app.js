@@ -1676,7 +1676,9 @@ async function restoreStudyView(env, id, state, now) {
   // Issue #5: a plan saved and started in this chat opens its first question directly.
   // The resume menu and the source-ready idle screen must not intercept it, even when the restored session already has progress.
   console.log("[issue5-log] restore-study-view", JSON.stringify({ sessionId: id, learnerId: state.learnerId, resumePending: !!state.resumePending, planFields: state.plan?.orderedFields ?? null, historyCount: Object.keys(state.history ?? {}).length, descriptiveCurrent: !!state.descriptiveCurrent, overviewOnly: !!(cat && cat.overviewOnly) }));
-  if (await planStartedInThisChat(env, state)) {
+  // A graded answer that is waiting to be shown again must not be skipped: restore shows its grade first, even when the plan was started in this chat.
+const restorableGrade = state.lastExplanation?.grade?.questionId && state.lastExplanation?.question?.questionId === state.lastExplanation.grade.questionId;
+if (!restorableGrade && await planStartedInThisChat(env, state)) {
     const startedState = { ...state, resumePending: false };
     await saveSession(env, id, startedState, now);
     console.log("[issue5-log] restore-plan-start", JSON.stringify({ sessionId: id, learnerId: state.learnerId }));
