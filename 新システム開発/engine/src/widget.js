@@ -379,7 +379,7 @@ button{word-break:keep-all;overflow-wrap:normal;line-break:strict;text-wrap:bala
 .ov-v{display:block;font-size:16px;line-height:1.65;overflow-wrap:anywhere}.ov-r>*{min-width:0}
 .md p{margin:8px 0;line-height:1.75;overflow-wrap:anywhere}.md h3{font-size:17px;margin:14px 0 6px}.md ul,.md ol{margin:6px 0;padding-left:1.4em;line-height:1.75}.md-t{overflow-x:auto;margin:8px 0}.md table{border-collapse:collapse;width:100%;font-size:15px}.md th,.md td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}.md a{color:var(--acc);text-decoration:underline;overflow-wrap:anywhere}.md code{background:#f1f3f4;padding:0 4px;border-radius:4px}
 .ov-l{margin:4px 0 0;padding-left:1.6em;font-size:16px}.ov-l li{margin:3px 0}
-.library-years{font-size:14px;line-height:1.55}.library-years li{margin:10px 0}.library-year-sections{display:grid;gap:2px;margin:3px 0 0}.library-year-sections div{overflow-wrap:anywhere}.library-year-sections .written{color:var(--acc);font-weight:700}
+.library-years{font-size:14px;line-height:1.55}.library-years-details{margin:8px 0}.library-years-details summary{cursor:pointer;font-weight:700}.library-years li{margin:10px 0}.library-year-sections{display:grid;gap:2px;margin:3px 0 0}.library-year-sections div{overflow-wrap:anywhere}.library-year-sections .written{color:var(--acc);font-weight:700}
 .ov-n{font-size:14px;color:var(--sub);padding-top:8px}
 .ov-a{display:inline-block;margin-top:8px;font-size:15px;color:var(--acc);font-weight:700}
 a{color:inherit}
@@ -3142,7 +3142,7 @@ return callTool('openDescriptiveQuestion', {sessionId: state.sessionId, year: y,
       return '<div class="notice"><b>公式過去問の利用状況</b>' +
         '<div>択一式（採点あり）：' + (range ? '<b>' + esc(range) + '</b>' : '利用可能年度を確認できません') + '</div>' +
         '<div><b>記述式（採点なし）：' + esc(writtenRange) + '・計' + esc(written.totalQuestions) + '問</b></div>' +
-        '<ul class="ov-l library-years">' + writtenRows + '</ul>' +
+        '<details class="library-years-details"><summary>年度別の内訳を見る</summary><ul class="ov-l library-years">' + writtenRows + '</ul></details>' +
         (written.scannedYears?.length ? '<div>2007〜2014年度の記述式はOCR仮読取本文と原本照合画像で出題します（採点対象外）。</div>' : '') +
         '<div>学習開始後、問題画面の「記述式を開く」から年度と問11・21・22を選べます。</div>' +
         '</div>';
@@ -3161,7 +3161,7 @@ return callTool('openDescriptiveQuestion', {sessionId: state.sessionId, year: y,
     return '<div class="notice"><b>公式過去問の利用状況</b>' +
       (range ? '<div><b>利用可能年度：' + esc(range) + '</b></div>' :
         '<div>現在、利用できる公式過去問の年度を確認できませんでした。</div>') +
-      '<ul class="ov-l">' + row + '</ul>' +
+      '<details class="library-years-details"><summary>年度別の内訳を見る</summary><ul class="ov-l">' + row + '</ul></details>' +
       (missing.length ? '<div>利用できない年度・回は、必要に応じて問題PDFと正答PDFを登録してください。</div>' : '') +
       '</div>';
   }

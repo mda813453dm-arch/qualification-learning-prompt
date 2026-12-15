@@ -191,3 +191,35 @@ test('iPhone用の記述式年度選択に2007〜2025年が揃い、旧年度も
   assert.match(app.innerHTML,/記述式は自動採点しません/);
   assert.match(html,/id="sourceManageLandDescriptive"/);
 });
+
+// Yearly breakdown is folded in a native details element: closed by default,
+// opened by the browser when its summary is clicked.
+const jp = (...c) => String.fromCharCode(...c);
+const libraryLabel = jp(0x5e74,0x5ea6,0x5225,0x306e,0x5185,0x8a33,0x3092,0x898b,0x308b);
+function libraryShow() { const s = script.indexOf('  function libraryHtml(lib){');
+const e = script.indexOf('  function ovHtml(){', s); assert.ok(s + 1); assert.ok(e - s);
+return new Function('esc', script.slice(s, e) + String.fromCharCode(10) + 'return libraryHtml;')(esc); }
+function libraryFixture() { return { supportedYears: [2025, 2015], stored: [{ year: 2015, section: 'AM', questions: 10 }, { year: 2015, section: 'PM', questions: 20 }], missing: [],
+sectionsByYear: { 2015: ['AM', 'PM'], 2025: ['AM', 'PM'] }, descriptive: { years: [2025, 2015, 2007],
+byYear: { 2025: { AM: 1, PM: 2 }, 2015: { AM: 1, PM: 2 }, 2007: { AM: 1, PM: 2 } }, totalQuestions: 9, gradingMode: 'none', scannedYears: [2007] } }; }
+test('official yearly breakdown is folded by default, summary only', () => {
+const rendered = libraryShow()(libraryFixture());
+const at = rendered.indexOf('details class="library-years-details"'); assert.ok(at + 1);
+assert.ok(rendered.indexOf('details class="library-years-details" open') === -1);
+assert.ok(rendered.includes(libraryLabel));
+const before = rendered.slice(0, at); assert.ok(before.includes('2015')); assert.ok(before.includes('2025'));
+assert.ok(before.indexOf('10') === -1); const inside = rendered.slice(at);
+assert.ok(inside.includes('2025')); assert.ok(inside.includes('2015')); assert.ok(inside.includes('2007'));
+assert.ok(inside.includes('10')); assert.ok(inside.includes('20')); });
+test('opening the yearly breakdown shows every year, closing returns to summary', () => {
+const rendered = libraryShow()(libraryFixture());
+const opened = rendered.replace('details class="library-years-details"', 'details class="library-years-details" open');
+assert.ok(opened.indexOf('2025') + 1); assert.ok(opened.indexOf('2015') + 1); assert.ok(opened.indexOf('2007') + 1);
+assert.ok(opened.indexOf('10') + 1); assert.ok(opened.indexOf('20') + 1); assert.ok(opened !== rendered);
+const closed = opened.replace('details class="library-years-details" open', 'details class="library-years-details"');
+assert.equal(closed, rendered); });
+test('non-descriptive yearly list is folded the same way', () => {
+const lib = { supportedYears: [2025, 2015], stored: [{ year: 2015, section: 'AM', questions: 10 }], missing: [], sectionsByYear: { 2015: ['AM'], 2025: ['AM'] } };
+const rendered = libraryShow()(lib); const at = rendered.indexOf('details class="library-years-details"'); assert.ok(at + 1);
+assert.ok(rendered.indexOf('details class="library-years-details" open') === -1); assert.ok(rendered.includes(libraryLabel));
+assert.ok(rendered.slice(at).includes('2025')); assert.ok(rendered.slice(at).includes('2015')); });
