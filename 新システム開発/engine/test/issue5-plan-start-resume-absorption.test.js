@@ -33,7 +33,7 @@ function loadWidgetFunctions(names) {
   return new Function(src + '\nreturn {' + names.join(', ') + '};')();
 }
 
-async function runWidgetPlanStart(choice) {
+async function runWidgetPlanStart(choice, opts = {}) {
   const helpers = loadWidgetFunctions(['startStudyNow', 'planFirstFieldIsDescriptive', 'effectivePlanFormat', 'descriptiveMorningExempt', 'descriptivePlanFirstNumber', 'descriptivePlanNumbers', 'descriptiveScopeNumber', 'descriptiveTopicYear', 'descriptiveTopicNumber', 'descriptiveTopicYearInfo', 'hasDescriptiveFormat', 'firstOrderedFieldIsDescriptive', 'wantsDescriptiveFirst', 'openDescriptiveByNumber']);
   const calls = [];
   const rendered = [];
@@ -42,11 +42,10 @@ async function runWidgetPlanStart(choice) {
   const set = (key, value) => { saved[key] = key in globalThis ? globalThis[key] : undefined; globalThis[key] = value; };
   set('app', { querySelectorAll: () => [] });
   set('state', { sessionId: SESSION_ID, learnerId: 'learner-1' });
-  set('sessionId', SESSION_ID);
   set('studyStartPending', false);
   set('onboardProfile', { exemption: 'confirmed' });
   set('onboardOv', { exemptionExcludeFields: [FIELDS[0], FIELDS[1]] });
-  set('draftPlan', () => ({ orderedFields: DESCRIPTIVE_FIRST, methodChoice: 'balanced', reviewPreset: 'ai' }));
+  set('draftPlan', () => ({ orderedFields: (opts.draftFields || DESCRIPTIVE_FIRST), methodChoice: 'balanced', reviewPreset: 'ai' }));
   set('saveIds', () => {});
   set('showStudyStartFailure', (message) => { calls.push({ name: 'showStudyStartFailure', args: { message } }); throw new Error('showStudyStartFailure: ' + message); });
   set('showDescriptiveMenu', (...args) => { menus.push(args); });
@@ -92,6 +91,11 @@ test('topic choice: descriptive wish plan start opens question 21 directly', asy
 
 test('auto choice: plan start still opens question 21 directly', async () => {
   const result = await runWidgetPlanStart({ mode: 'auto' });
+  assertOpenedQuestion21(result);
+});
+
+test('field-code orderedFields: plan start opens question 21 directly', async () => {
+  const result = await runWidgetPlanStart({ mode: 'auto' }, { draftFields: ['l4', 'l5', 'l3', 'l6'] });
   assertOpenedQuestion21(result);
 });
 

@@ -42,7 +42,6 @@ async function runWidgetPlanStart(choice, opts = {}) {
   const set = (key, value) => { saved[key] = key in globalThis ? globalThis[key] : undefined; globalThis[key] = value; };
   set('app', { querySelectorAll: () => [] });
   set('state', { sessionId: SESSION_ID, learnerId: 'learner-1' });
-  set('sessionId', SESSION_ID);
   set('studyStartPending', false);
   set('onboardProfile', { exemption: 'confirmed' });
   set('onboardOv', { exemptionExcludeFields: [FIELDS[0], FIELDS[1]] });
@@ -93,6 +92,11 @@ test('topic choice: descriptive wish plan start opens question 21 directly', asy
 
 test('auto choice: plan start still opens question 21 directly', async () => {
   const result = await runWidgetPlanStart({ mode: 'auto' });
+  assertOpenedQuestion21(result);
+});
+
+test('field-code orderedFields: plan start opens question 21 directly', async () => {
+  const result = await runWidgetPlanStart({ mode: 'auto' }, { draftFields: ['l4', 'l5', 'l3', 'l6'] });
   assertOpenedQuestion21(result);
 });
 

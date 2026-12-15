@@ -68,8 +68,8 @@ test('選択画面が出る経路でも午前の問題と建物の問題は選�
 });
 
 test('計画開始は選択画面を挟まず先頭分野の問題を直接開く', () => {
-  assert.ok(widgetSrc.includes("if (planFirstNumber) { openDescriptiveByNumber(planFirstNumber, 2025); return; }"), 'plan start opens the first descriptive question directly');
-  assert.ok(widgetSrc.includes('if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025); return; }'), 'field start opens its descriptive question directly');
+  assert.ok(widgetSrc.includes("if (planFirstNumber) { await openDescriptiveByNumber(planFirstNumber, 2025); return; }"), 'plan start opens the first descriptive question directly');
+  assert.ok(widgetSrc.includes("if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025).catch(function(){ diag('descriptive_open_failed'); showDescriptiveMenu(2025); }); return; }"), 'field start opens its descriptive question directly');
   assert.ok(widgetSrc.includes('descriptiveMenuAllowedNumbers = resumeNumbers; showDescriptiveMenu(2025, null, null);'), 'resume narrows the menu to the plan fields');
 });
 

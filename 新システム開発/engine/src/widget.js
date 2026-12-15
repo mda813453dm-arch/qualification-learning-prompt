@@ -1453,7 +1453,7 @@ a{color:inherit}
             if (started.startMode === 'descriptive' && chosen.mode === 'auto') {
               currentStudyId = resumedStudyId; saveIds();
               var resumeNumbers = descriptivePlanNumbers(typeof fields !== 'undefined' ? fields : []);
-              if (resumeNumbers.length === 1) { openDescriptiveByNumber(resumeNumbers[0], 2025); return; }
+              if (resumeNumbers.length === 1) { await openDescriptiveByNumber(resumeNumbers[0], 2025); return; }
               studyField = '午後の部（土地・建物の記述）';
               descriptiveMenuAllowedNumbers = resumeNumbers; showDescriptiveMenu(2025, null, null);
               return;
@@ -2249,7 +2249,7 @@ var n = Number(number);
 if (![11, 21, 22].includes(n)) return Promise.reject(new Error('DESCRIPTIVE_NUMBER_INVALID'));
 var y = Number(year) || 2025;
 var section = n === 11 ? '午前の部' : '午後の部';
-return callTool('openDescriptiveQuestion', {sessionId: sessionId, year: y, section: section, number: n}).then(function(v){ render(v); return v; });
+return callTool('openDescriptiveQuestion', {sessionId: state.sessionId, year: y, section: section, number: n}).then(function(v){ render(v); return v; });
 }
   function showDescriptiveMenu(year, onlyQuestion, requestedTopic){
     year = Number(year) || 2025;
@@ -3239,6 +3239,8 @@ return callTool('openDescriptiveQuestion', {sessionId: sessionId, year: y, secti
   }
   function descriptiveScopeNumber(fieldName){
     var name = String(fieldName || '');
+    var codeNames = {l1: '午前の部（測量・択一）', l2: '午前の部（測量・記述）', l3: '午後の部（不動産登記法・民法等の択一）', l4: '午後の部（土地の記述）', l5: '午後の部（建物の記述）', l6: '口述試験対策'};
+    if (codeNames[name]) name = codeNames[name];
     if (/午前.*記述/.test(name)) return 11;
     if (/午後.*土地.*記述/.test(name)) return 21;
     if (/午後.*建物.*記述/.test(name)) return 22;
@@ -3920,7 +3922,7 @@ function planFirstFieldIsDescriptive(plan) {
         saveIds();
         completed = true;
         var planFirstNumber = descriptivePlanFirstNumber();
-  if (planFirstNumber) { openDescriptiveByNumber(planFirstNumber, 2025); return; }
+  if (planFirstNumber) { await openDescriptiveByNumber(planFirstNumber, 2025); return; }
   showDescriptiveMenu(choice?.mode === 'topic' ? descriptiveTopicYear(choice.topic) : 2025,
           choice?.mode === 'topic' ? descriptiveTopicNumber(choice.topic) : descriptiveScopeNumber(choice?.fieldName),
           choice?.mode === 'topic' ? choice.topic : null);
@@ -4043,7 +4045,7 @@ function planFirstFieldIsDescriptive(plan) {
   var planFormat = effectivePlanFormat(draftPlan(), onboardOv || ov);
   if ((r && r.startMode === 'descriptive') || shouldStartWithDescriptive(planFormat, landSurveyor)) {
     var firstDescNumber = descriptivePlanFirstNumber() || descriptiveScopeNumber(field);
-    if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025); return; }
+    if (firstDescNumber) { studyField = field; saveIds(); openDescriptiveByNumber(firstDescNumber, 2025).catch(function(){ diag('descriptive_open_failed'); showDescriptiveMenu(2025); }); return; }
     studyField = '午後の部（土地・建物の記述）'; saveIds(); showDescriptiveMenu(2025);
     return;
   }
