@@ -2260,6 +2260,30 @@ try { if (typeof draftPlan === 'function') { var d = draftPlan(); if (d && Array
 }
 return descriptiveMenuQuestions(onlyQuestion, planNumbers, descriptiveMorningExempt());
 }
+function descriptiveOrderedNumbers(){
+  var order = [];
+  try {
+    if (typeof draftPlan === 'function') {
+      var d = draftPlan();
+      if (d && Array.isArray(d.orderedFields)) {
+        d.orderedFields.forEach(function(f){
+          var n = descriptiveScopeNumber(f);
+          if (n && order.indexOf(n) === -1) order.push(n);
+        });
+      }
+    }
+  } catch (e) {}
+  if (!order.length) order = [11, 21, 22];
+  if (descriptiveMorningExempt()) order = order.filter(function(n){ return n !== 11; });
+  if (!order.length) order = [21, 22];
+  return order;
+}
+function descriptiveNextNumber(current){
+  var order = descriptiveOrderedNumbers();
+  var idx = order.indexOf(Number(current));
+  if (idx === -1) return order[0];
+  return order[(idx + 1) % order.length];
+}
 function openDescriptiveByNumber(number, year){
 var n = Number(number);
 if (![11, 21, 22].includes(n)) return Promise.reject(new Error('DESCRIPTIVE_NUMBER_INVALID'));
@@ -2362,7 +2386,7 @@ return callTool('openDescriptiveQuestion', {sessionId: state.sessionId, year: y,
   }
   async function goDescriptiveNext(q){
     if (!await requireCurrentDescriptive(q)) return;
-    var n = q.number === 11 ? 21 : q.number === 21 ? 22 : 11;
+    var n = descriptiveNextNumber(q.number);
     var y = Number(q.year) || 2025;
     try {
       var v = await callTool('openDescriptiveQuestion', {
