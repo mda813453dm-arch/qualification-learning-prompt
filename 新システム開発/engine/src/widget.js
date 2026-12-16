@@ -2288,6 +2288,54 @@ function descriptiveNextNumber(current){
   if (idx === -1) return order[0];
   return order[(idx + 1) % order.length];
 }
+function descriptiveSupportedYears(){
+    var years = [];
+    for (var y = 2025; y >= 2010; y--) years.push(y);
+    return years;
+}
+function descriptiveShownKey(year, number){
+    return Number(year) + '-' + Number(number);
+}
+function descriptiveHistoryKeys(history){
+    var keys = [];
+    if (!history) return keys;
+    var list = Array.isArray(history) ? history : Object.keys(history).map(function(k){ return history[k]; });
+    list.forEach(function(item){
+        if (item && item.year !== undefined && item.number !== undefined) keys.push(descriptiveShownKey(item.year, item.number));
+    });
+    return keys;
+}
+function descriptiveNextTarget(current, shown){
+    shown = shown || {};
+    var order = descriptiveOrderedNumbers();
+    var years = descriptiveSupportedYears();
+    var candidates = [];
+    years.forEach(function(y){
+        order.forEach(function(n){ candidates.push({year: y, number: n}); });
+    });
+    var start = -1;
+    for (var i = 0; i < candidates.length; i++) {
+        if (candidates[i].year === Number(current.year) && candidates[i].number === Number(current.number)) { start = i; break; }
+    }
+    for (var k = 1; k <= candidates.length; k++) {
+        var c = candidates[(start + k) % candidates.length];
+        if (!shown[descriptiveShownKey(c.year, c.number)]) return c;
+    }
+    return null;
+}
+function descriptiveResetShownHistory(){
+    state.descriptiveShownKeys = {};
+}
+function descriptiveSeedShownHistory(history){
+    if (state.descriptiveShownSeeded) return;
+    state.descriptiveShownSeeded = true;
+    state.descriptiveShownKeys = state.descriptiveShownKeys || {};
+    descriptiveHistoryKeys(history).forEach(function(k){ state.descriptiveShownKeys[k] = true; });
+}
+function descriptiveMarkShown(year, number){
+    state.descriptiveShownKeys = state.descriptiveShownKeys || {};
+    state.descriptiveShownKeys[descriptiveShownKey(year, number)] = true;
+}
 function openDescriptiveByNumber(number, year){
 var n = Number(number);
 if (![11, 21, 22].includes(n)) return Promise.reject(new Error('DESCRIPTIVE_NUMBER_INVALID'));
@@ -2477,8 +2525,15 @@ async function requireCurrentDescriptive(q){
 }
 async function goDescriptiveNext(q){
     if (!await requireCurrentDescriptive(q)) return;
-    var n = descriptiveNextNumber(q.number);
-    var y = Number(q.year) || 2025;
+    descriptiveSeedShownHistory(q.descriptiveHistory);
+    descriptiveMarkShown(q.year, q.number);
+    var target = descriptiveNextTarget(q, state.descriptiveShownKeys || {});
+    if (!target) {
+        descriptiveResetShownHistory();
+        target = descriptiveNextTarget(q, state.descriptiveShownKeys || {});
+    }
+    var n = target.number;
+    var y = target.year;
     try {
       var v = await callTool('openDescriptiveQuestion', {
         sessionId: state.sessionId, year: y, section: n === 11 ? '午前の部' : '午後の部', number: n
@@ -2488,6 +2543,8 @@ async function goDescriptiveNext(q){
     } catch(e){ app.insertAdjacentHTML('beforeend','<div class="notice" role="alert">次の記述式を開けませんでした。もう一度操作してください。</div>'); }
   }
   function bindDescriptiveNavigation(q){
+    descriptiveSeedShownHistory(q.descriptiveHistory);
+    descriptiveMarkShown(q.year, q.number);
     var next = document.getElementById('nextDescriptive');
     if (next) next.onclick = function(){ goDescriptiveNext(q); };
     var back = document.getElementById('backDescriptive');

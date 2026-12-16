@@ -260,7 +260,7 @@ export function validateDescriptiveAnswerSummary(summary, markdown) {
   return { ok: true, rows };
 }
 
-export function descriptiveView(stored, sessionId, revealed = false) {
+export function descriptiveView(stored, sessionId, revealed = false, history) {
   const explanationMarkdown = revealed && hasPublishableDescriptiveExplanation(stored)
     ? stored.explanationMarkdown : '';
   return { status: explanationMarkdown ? 'descriptiveActions' : revealed ? 'descriptiveReveal' : 'descriptiveQuestion', sessionId,
@@ -275,7 +275,7 @@ export function descriptiveView(stored, sessionId, revealed = false) {
       ...(revealed ? {} : { text: cleanDescriptivePageFolios(stored.text), pages: stored.pages,
         layout: cleanDescriptiveLayout(stored.layout) }),
       sourceUrl: stored.sourceUrl,
-      drawingAutoGraded: false },
+      drawingAutoGraded: false, ...(history ? {descriptiveHistory: history} : {}) },
     notice: revealed
       ? (stored.explanationMarkdown && !explanationMarkdown
         ? '前回のAI参考解答は提供された解答案と不一致のため、表示を停止しました。解答・解説の再作成を依頼してください。採点は行いません。'

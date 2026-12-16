@@ -641,7 +641,7 @@ export async function openDescriptive(env, id, state, now, requested, checkedSpe
     descriptiveHistory: { ...(fresh.descriptiveHistory ?? {}),
       [spec.questionId]: { year: spec.year, section: spec.section, number: spec.number, viewedAt: freshNow,
         viewed: true, gradingMode: 'none' } } }, freshNow);
-  return descriptiveView(current, id);
+  return descriptiveView(current, id, false, fresh.descriptiveHistory);
 }
 
 // AIアプリが sessionId の代わりに引継ぎIDや学習の番号（studyId）を送ってくることがあるので、
@@ -2278,7 +2278,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       await saveSession(env, id, { ...state, descriptiveCurrent: updated,
         descriptiveHistory: { ...(state.descriptiveHistory ?? {}),
           [key]: { ...oldHistory, revealedAt: updated.revealedAt, gradingMode: 'none' } } }, now);
-      return json(200, descriptiveView(updated, id, true));
+      return json(200, descriptiveView(updated, id, true, state.descriptiveHistory));
     }
     // AI解説と操作ボタンを同一ウィジェットに描画する。解説を別のチャット本文に
     // 出すと、その「後」にツールを呼べず、ボタンだけが取り残されるため。
@@ -2431,7 +2431,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       await saveSession(env, id, updated, now);
       return json(200, await nextView(env, id, updated, now, { want: null }));
     }
-    if (state.descriptiveCurrent && !want) return json(200, descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt));
+    if (state.descriptiveCurrent && !want) return json(200, descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, state.descriptiveHistory));
     // 「おまかせ」へ明示変更した場合は、未回答問の読取再表示になっても
     // 旧論点への固定を解除する。未回答問・採点履歴そのものには手を付けない。
     const nextState = clearTopic ? { ...state, activeTopic: null } : state;
@@ -2481,7 +2481,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       } catch { /* 期限切れの新セッションなら既存の学習状態を使う */ }
     }
     if (state.descriptiveCurrent && await studyStartedInThisChat(env, state.learnerId))
-      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt), restored: true });
+      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, state.descriptiveHistory), restored: true });
     return json(200, { ...await restoreStudyView(env, id, state, now), restored: true });
   }
 

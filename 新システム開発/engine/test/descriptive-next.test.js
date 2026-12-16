@@ -17,8 +17,8 @@ function sliceWidgetFunction(src, name){
 }
 
 function loadDescriptiveNext(){
-  const code = ['descriptiveScopeNumber', 'descriptiveMorningExempt', 'descriptiveOrderedNumbers', 'descriptiveNextNumber'].map(function(name){ return sliceWidgetFunction(widgetSrc, name); }).concat(['async ' + sliceWidgetFunction(widgetSrc, 'goDescriptiveNext')]).join('\n');
-  return new Function(code + '; return { descriptiveScopeNumber: descriptiveScopeNumber, descriptiveMorningExempt: descriptiveMorningExempt, descriptiveOrderedNumbers: descriptiveOrderedNumbers, descriptiveNextNumber: descriptiveNextNumber, goDescriptiveNext: goDescriptiveNext };')();
+  const code = ['descriptiveScopeNumber', 'descriptiveMorningExempt', 'descriptiveOrderedNumbers', 'descriptiveNextNumber', 'descriptiveSupportedYears', 'descriptiveShownKey', 'descriptiveHistoryKeys', 'descriptiveNextTarget', 'descriptiveResetShownHistory', 'descriptiveSeedShownHistory', 'descriptiveMarkShown'].map(function(name){ return sliceWidgetFunction(widgetSrc, name); }).concat(['async ' + sliceWidgetFunction(widgetSrc, 'goDescriptiveNext')]).join('\n');
+  return new Function(code + '; return { descriptiveScopeNumber: descriptiveScopeNumber, descriptiveMorningExempt: descriptiveMorningExempt, descriptiveOrderedNumbers: descriptiveOrderedNumbers, descriptiveNextNumber: descriptiveNextNumber, descriptiveSupportedYears: descriptiveSupportedYears, descriptiveShownKey: descriptiveShownKey, descriptiveHistoryKeys: descriptiveHistoryKeys, descriptiveNextTarget: descriptiveNextTarget, descriptiveResetShownHistory: descriptiveResetShownHistory, descriptiveSeedShownHistory: descriptiveSeedShownHistory, descriptiveMarkShown: descriptiveMarkShown, goDescriptiveNext: goDescriptiveNext };')();
 }
 
 const helpers = loadDescriptiveNext();
@@ -58,8 +58,9 @@ test('(a) with morning exemption, next descriptive never goes to Q11', async fun
     assert.equal(capturedCalls[0].args.number, 21);
     assert.notEqual(capturedCalls[0].args.number, 11);
     await helpers.goDescriptiveNext({ number: 21, year: 2025 });
-    assert.equal(capturedCalls[1].args.number, 22);
-    assert.notEqual(capturedCalls[1].args.number, 11);
+    assert.equal(capturedCalls[1].args.number, 21);
+    assert.equal(capturedCalls[1].args.year, 2024);
+    assert.notEqual(capturedCalls[1].args.number, 22);
   });
 });
 
@@ -76,6 +77,7 @@ test('(b) with a plan, next follows the plan descriptive order', async function(
     assert.equal(capturedCalls[1].args.number, 11);
     await helpers.goDescriptiveNext({ number: 11, year: 2025 });
     assert.equal(capturedCalls[2].args.number, 22);
+    assert.equal(capturedCalls[2].args.year, 2024);
   });
 });
 
@@ -87,10 +89,13 @@ test('(b) with a plan and morning exemption, Q11 is skipped in plan order', asyn
     assert.equal(helpers.descriptiveNextNumber(21), 22);
     await helpers.goDescriptiveNext({ number: 22, year: 2025 });
     assert.equal(capturedCalls[0].args.number, 21);
+    await helpers.goDescriptiveNext({ number: 21, year: 2025 });
+    assert.equal(capturedCalls[1].args.number, 22);
+    assert.equal(capturedCalls[1].args.year, 2024);
   });
 });
 
-test('(c) without exemption and without a plan, the legacy cycle 11 -> 21 -> 22 -> 11 holds', async function(){
+test('(c) without exemption and without a plan, Q11 stays in plan order and the next question crosses years', async function(){
   await withWidgetGlobals(NO_EXEMPT_PROFILE, NO_EXEMPT_OVERVIEW, [], async function(){
     assert.deepEqual(helpers.descriptiveOrderedNumbers(), [11, 21, 22]);
     assert.equal(helpers.descriptiveNextNumber(11), 21);
@@ -102,5 +107,23 @@ test('(c) without exemption and without a plan, the legacy cycle 11 -> 21 -> 22 
     assert.equal(capturedCalls[1].args.number, 22);
     await helpers.goDescriptiveNext({ number: 22, year: 2025 });
     assert.equal(capturedCalls[2].args.number, 11);
+    assert.equal(capturedCalls[2].args.year, 2024);
+  });
+});
+test('(d) after every descriptive question is shown, the next question wraps to the first one', async function(){
+  await withWidgetGlobals(EXEMPT_PROFILE, EXEMPT_OVERVIEW, [FIELDS[1], FIELDS[3], FIELDS[4]], async function(){
+    const expected = [];
+    for (let y = 2025; y >= 2010; y--) expected.push(y + '-21', y + '-22');
+    expected.shift();
+    expected.push('2025-21');
+    let q = { number: 21, year: 2025 };
+    const seen = [];
+    for (let i = 0; i < expected.length; i++) {
+      await helpers.goDescriptiveNext(q);
+      const last = capturedCalls[capturedCalls.length - 1];
+      seen.push(last.args.year + '-' + last.args.number);
+      q = { number: last.args.number, year: last.args.year };
+    }
+    assert.deepEqual(seen, expected);
   });
 });
