@@ -547,7 +547,57 @@ async function validateDescriptiveOpen(env, state, requested) {
   return spec;
 }
 
-async function openDescriptive(env, id, state, now, requested, checkedSpec) {
+function descriptiveParsedCacheKey(spec) {
+  return `descriptive-parsed/${spec.sha}/${spec.number}`;
+}
+
+// Reuse a previously parsed descriptive result for the same PDF (SHA) and
+// question number instead of calling the parser again. The parsed text,
+// layout and page numbers are stored as JSON; the page/diagram PNGs are
+// already stored under pgimg/<sha>/... and diagram/<sha>/<number>/... with
+// the same TTL, so a cache hit reloads those bytes and verifies they are
+// still present. Any mismatch or missing asset is a miss, and the parser
+// runs as before. Cache failures never fail opening the question.
+async function readCachedDescriptiveParsed(store, spec, parserVersion) {
+  try {
+    const cached = await store.get(descriptiveParsedCacheKey(spec), 'json');
+    if (!cached || cached.sha256 !== spec.sha || cached.number !== spec.number ||
+      cached.year !== spec.year || cached.section !== spec.section ||
+      cached.parserVersion !== parserVersion ||
+      !Array.isArray(cached.pageNumbers) || !cached.pageNumbers.length ||
+      typeof cached.text !== 'string' || !Array.isArray(cached.layout)) return null;
+    const pages = {};
+    for (const n of cached.pageNumbers) {
+      const bytes = await store.get(`pgimg/${spec.sha}/${n}`, 'arrayBuffer');
+      if (bytes == null) return null;
+      pages[`p${n}.png`] = new Uint8Array(bytes);
+    }
+    const diagrams = {};
+    for (const block of cached.layout) {
+      if (block?.kind !== 'figure') continue;
+      if (typeof block.file !== 'string' || !block.file) return null;
+      const bytes = await store.get(`diagram/${spec.sha}/${spec.number}/${block.file}`, 'arrayBuffer');
+      if (bytes == null) return null;
+      diagrams[block.file] = new Uint8Array(bytes);
+    }
+    return { ...cached, pages, diagrams };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedDescriptiveParsed(store, spec, parserVersion, parsed) {
+  try {
+    await store.put(descriptiveParsedCacheKey(spec), JSON.stringify({
+      parserVersion, sha256: spec.sha, year: spec.year, section: spec.section,
+      number: spec.number, pageNumbers: parsed.pageNumbers, text: parsed.text, layout: parsed.layout,
+    }), { expirationTtl: SESSION_TTL_S });
+  } catch {
+    // Cache write failures must not fail opening the question.
+  }
+}
+
+export async function openDescriptive(env, id, state, now, requested, checkedSpec) {
   const spec = checkedSpec ?? await validateDescriptiveOpen(env, state, requested);
   let bytes;
   try {
@@ -555,8 +605,12 @@ async function openDescriptive(env, id, state, now, requested, checkedSpec) {
   } catch { throw new HttpError(502, 'OFFICIAL_QUESTION_FETCH_FAILED'); }
   if (!(bytes instanceof Uint8Array) || await sha256Hex(bytes) !== spec.sha)
     throw new HttpError(422, 'OFFICIAL_QUESTION_SHA_MISMATCH');
-  const parsed = await renderDescriptive({ endpoint: env.PARSER_URL, token: env.PARSER_TOKEN,
-    fetch: env.parserFetch, bytes, sha256: spec.sha, year: spec.year, section: spec.section, number: spec.number });
+  let parsed = await readCachedDescriptiveParsed(env.STORE, spec, env.PARSER_VERSION);
+  if (parsed == null) {
+    parsed = await renderDescriptive({ endpoint: env.PARSER_URL, token: env.PARSER_TOKEN,
+      fetch: env.parserFetch, bytes, sha256: spec.sha, year: spec.year, section: spec.section, number: spec.number });
+    await writeCachedDescriptiveParsed(env.STORE, spec, env.PARSER_VERSION, parsed);
+  }
   const pageNumbers = parsed.pageNumbers;
   // 公開するURLは検証済み公式原本の画像だけ。URLパラメータから勝手なファイルは作らない。
   for (const n of pageNumbers)

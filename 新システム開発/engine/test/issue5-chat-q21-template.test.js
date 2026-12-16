@@ -43,7 +43,7 @@ test("openDescriptiveQuestion は問題文を含めず引数と応答状態を�
   try {
     res = await handleRpc(
       { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "openDescriptiveQuestion", arguments: { sessionId: SID, year: 2025, section: "午後", number: 21 } } },
-      async () => ({ status: 200, body: { status: "descriptiveQuestion", sessionId: SID, question: { questionId: "desc-2025-pm-21", year: 2025, section: "午後", number: 21, text: "問題文そのもの", shownAt: 123 } } }),
+      async () => ({ status: 200, body: { status: "descriptiveQuestion", sessionId: SID, question: { questionId: "desc-2025-pm-21", year: 2025, section: "午後", number: 21, layout: [{ kind: "figure", file: "f1.png", url: "https://example.invalid/v1/diagram/abc123/21/f1.png", page: 1 }, { kind: "figure", file: "f2.png", url: "/v1/diagram/abc123/21/f2.png", page: 1 }, { kind: "text", text: "Q21" }], text: "問題文そのもの", shownAt: 123 } } }),
       { widget: true },
     );
   } finally {
@@ -53,8 +53,10 @@ test("openDescriptiveQuestion は問題文を含めず引数と応答状態を�
   const line = logs.find((l) => l.includes("open-descriptive-question"));
   assert.ok(line, logs.join("\n"));
   const recorded = JSON.parse(line.slice(line.indexOf("{")));
-  assert.deepEqual(recorded, { year: 2025, section: "午後", number: 21, status: "descriptiveQuestion", questionId: "desc-2025-pm-21" });
+  assert.deepEqual(recorded, { year: 2025, section: "午後", number: 21, status: "descriptiveQuestion", questionId: "desc-2025-pm-21", diagramBlockCount: 2, diagramHttpsCount: 1, diagramUrlsAbsolute: false });
   assert.ok(!line.includes("問題文そのもの"));
+  assert.ok(!line.includes("v1/diagram/"));
+  assert.ok(!line.includes("example.invalid"));
   const modelText = (res.result.content || []).map((c) => c.text || "").join("\n");
   assert.match(modelText, /学習画面へ送った/);
   assert.match(modelText, /切り替わらなければ知らせてほしい/);

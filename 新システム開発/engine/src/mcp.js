@@ -1141,12 +1141,19 @@ export async function handleRpc(msg, callApi, { widget = false, baseUrl = '' } =
         : await callApi(m, path, body);
   if (tool.name === 'openDescriptiveQuestion') {
     // 問題文は含めず、引数（年・部・問）と応答の状態だけを記録する。
+    const diagramBlocks = Array.isArray(res.body?.question?.layout)
+      ? res.body.question.layout.filter((block) => block?.kind === 'figure')
+      : [];
+    const diagramHttpsCount = diagramBlocks.filter((block) => typeof block?.url === 'string' && block.url.startsWith('https://')).length;
     console.log('[issue5-log]', 'open-descriptive-question', JSON.stringify({
       year: args.year ?? null,
       section: args.section ?? null,
       number: args.number ?? null,
       status: res.body?.status ?? null,
       questionId: res.body?.question?.questionId ?? res.body?.questionId ?? null,
+      diagramBlockCount: diagramBlocks.length,
+      diagramHttpsCount,
+      diagramUrlsAbsolute: diagramBlocks.length > 0 && diagramHttpsCount === diagramBlocks.length,
     }));
   }
       // 明示指定の公式問は初期画面を経由しない。出題成功・対象問未登録の双方を同じ問題画面へ返す。
