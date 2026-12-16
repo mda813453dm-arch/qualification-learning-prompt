@@ -738,6 +738,7 @@ a{color:inherit}
   var myAt = 0, locked = false, bc = null;
   var frameId = String(Date.now()) + '-' + Math.random().toString(36).slice(2);
   var ownedSession = null, followerSession = null, refreshScheduled = false, lastRenderedSignature = null;
+var manualRestoreInProgress = false;
   var frameLeasePrefix = 'qlp_fixed_frame_v103:', frameChangePrefix = 'qlp_frame_change_v103:';
   var FRAME_LEASE_MS = 8000;
   function leaseKey(sid){ return frameLeasePrefix + encodeURIComponent(String(sid)); }
@@ -1296,8 +1297,11 @@ function restoreGuardAction(restored, displayedQuestion) {
     if (locked) return;
     // 復元は読取専用。内容が変わらない再取得でボタンや入力状態を破棄しない。
     var nextSignature = stableViewSignature(data);
-    if (data.restored && hasView && nextSignature === lastRenderedSignature) return;
-    lastRenderedSignature = nextSignature;
+    if (data.restored && hasView && nextSignature === lastRenderedSignature) {
+    diag('render_skipped_same_view', { status: data && data.status, questionId: (data.question && data.question.questionId) || (data.grade && data.grade.questionId) || (state.question && state.question.questionId) || '', shownAt: (data.question && data.question.shownAt) || (state.question && state.question.shownAt) || 0, manual: manualRestoreInProgress, signature: nextSignature });
+    return;
+   }
+   lastRenderedSignature = nextSignature;
     // 分岐ごとの表示更新が scrollUp を呼び忘れても、描画完了後に最新位置へ移動する.
     // 採点や問題取得を再実行せず、表示位置だけを調整する。
     var thisRender = ++renderFocusTurn;
@@ -2373,18 +2377,105 @@ return callTool('openDescriptiveQuestion', {sessionId: state.sessionId, year: y,
       if (descriptiveIsNewer(newer, descriptiveScreen)) obsoleteDescriptive();
     } catch(e){}
   }); } catch(e){}
-  async function requireCurrentDescriptive(q){
-    try {
-      var live = await callTool('verifyCurrentDescriptive', {
-        sessionId: state.sessionId, questionId: q.questionId, shownAt: Number(q.shownAt) || 0
-      });
-      if (live && live.status === 'descriptiveCurrentVerified' &&
-          live.questionId === q.questionId && Number(live.shownAt) === Number(q.shownAt)) return true;
-    } catch(e){}
-    obsoleteDescriptive();
-    return false;
+  function descriptiveVerifyErrorText(e){
+ return String((e && (e.message || e.code || e.error)) || e || '');
+}
+function isDescriptiveStaleError(e){
+ var text = descriptiveVerifyErrorText(e);
+ return /DESCRIPTIVE_ACTIONS_STALE/.test(text) || /409/.test(text);
+}
+function adoptNewerDescriptiveShownAt(q, serverShownAt, source){
+ var current = Number(q.shownAt) || 0;
+ var next = Number(serverShownAt);
+ if (!q || !Number.isFinite(next) || next <= current) return false;
+ q.shownAt = next;
+ if (state.question) state.question.shownAt = next;
+ diag('descriptive_verify_shownat_adopted', { questionId: String(q.questionId || ''), oldShownAt: current, newShownAt: next, source: source });
+ return true;
+}
+async function fetchNewerDescriptiveShownAt(q){
+ var current = Number(q.shownAt) || 0;
+ try {
+  var snapshot = await callTool('getStudySnapshot', { sessionId: state.sessionId });
+  var sq = snapshot && snapshot.question;
+  if (sq && sq.questionId === q.questionId && Number(sq.shownAt) > current) {
+   return adoptNewerDescriptiveShownAt(q, sq.shownAt, 'snapshot');
   }
-  async function goDescriptiveNext(q){
+  if (sq && sq.questionId && sq.questionId !== q.questionId) {
+   diag('descriptive_verify_snapshot_moved', { questionId: String(q.questionId || ''), shownAt: current, serverQuestionId: String(sq.questionId), serverShownAt: Number(sq.shownAt) || 0 });
+  }
+ } catch (e) {
+  diag('descriptive_verify_snapshot_failed', { questionId: String(q.questionId || ''), shownAt: current, error: descriptiveVerifyErrorText(e).slice(0, 200) });
+ }
+ return false;
+}
+function showDescriptiveVerifyNotice(){
+ try {
+  if (typeof app !== 'undefined' && app && app.insertAdjacentHTML) {
+   app.insertAdjacentHTML('beforeend', '<div class="notice" role="alert">記述式の確認ができませんでした。通信状態を確認して、もう一度操作してください。</div>');
+  }
+ } catch (e) {}
+}
+async function requireCurrentDescriptive(q){
+ var shownAt = Number(q.shownAt) || 0;
+ var live;
+ try {
+  live = await callTool('verifyCurrentDescriptive', { sessionId: state.sessionId, questionId: q.questionId, shownAt: shownAt });
+ } catch (e) {
+  var errorText = descriptiveVerifyErrorText(e);
+  var stale = isDescriptiveStaleError(e);
+  diag('descriptive_verify_failed', { questionId: String(q.questionId || ''), shownAt: shownAt, reason: stale ? 'stale' : 'transient', error: errorText.slice(0, 200) });
+  if (stale) {
+   if (await fetchNewerDescriptiveShownAt(q)) {
+    try {
+     live = await callTool('verifyCurrentDescriptive', { sessionId: state.sessionId, questionId: q.questionId, shownAt: Number(q.shownAt) || 0 });
+     if (live && live.status === 'descriptiveCurrentVerified' && live.questionId === q.questionId && Number(live.shownAt) === Number(q.shownAt)) return true;
+    } catch (e2) {
+     diag('descriptive_verify_failed', { questionId: String(q.questionId || ''), shownAt: Number(q.shownAt) || 0, reason: 'stale_after_adopt', error: descriptiveVerifyErrorText(e2).slice(0, 200) });
+    }
+   }
+   obsoleteDescriptive();
+   return false;
+  }
+  try {
+   live = await callTool('verifyCurrentDescriptive', { sessionId: state.sessionId, questionId: q.questionId, shownAt: shownAt });
+  } catch (e2) {
+   diag('descriptive_verify_failed', { questionId: String(q.questionId || ''), shownAt: shownAt, reason: 'transient', attempt: 2, error: descriptiveVerifyErrorText(e2).slice(0, 200) });
+   showDescriptiveVerifyNotice();
+   return false;
+  }
+ }
+ if (live && (live.error || live.status === 'error') && /DESCRIPTIVE_ACTIONS_STALE/.test(String(live.error || live.message || ''))) {
+  diag('descriptive_verify_failed', { questionId: String(q.questionId || ''), shownAt: shownAt, reason: 'stale', error: String(live.error || live.message || '') });
+  if (await fetchNewerDescriptiveShownAt(q)) {
+   try {
+    var relive = await callTool('verifyCurrentDescriptive', { sessionId: state.sessionId, questionId: q.questionId, shownAt: Number(q.shownAt) || 0 });
+    if (relive && relive.status === 'descriptiveCurrentVerified' && relive.questionId === q.questionId && Number(relive.shownAt) === Number(q.shownAt)) return true;
+   } catch (e3) {
+    diag('descriptive_verify_failed', { questionId: String(q.questionId || ''), shownAt: Number(q.shownAt) || 0, reason: 'stale_after_adopt', error: descriptiveVerifyErrorText(e3).slice(0, 200) });
+   }
+  }
+  obsoleteDescriptive();
+  return false;
+ }
+ if (live && live.status === 'descriptiveCurrentVerified' && live.questionId === q.questionId && Number(live.shownAt) === shownAt) return true;
+ if (live && live.questionId === q.questionId && Number.isFinite(Number(live.shownAt)) && Number(live.shownAt) > shownAt) {
+  if (adoptNewerDescriptiveShownAt(q, live.shownAt, 'verify')) {
+   try {
+    var relive2 = await callTool('verifyCurrentDescriptive', { sessionId: state.sessionId, questionId: q.questionId, shownAt: Number(q.shownAt) || 0 });
+    if (relive2 && relive2.status === 'descriptiveCurrentVerified' && relive2.questionId === q.questionId && Number(relive2.shownAt) === Number(q.shownAt)) return true;
+   } catch (e4) {
+    diag('descriptive_verify_failed', { questionId: String(q.questionId || ''), shownAt: Number(q.shownAt) || 0, reason: 'stale_after_adopt', error: descriptiveVerifyErrorText(e4).slice(0, 200) });
+   }
+  }
+  obsoleteDescriptive();
+  return false;
+ }
+ diag('descriptive_verify_mismatch', { questionId: String(q.questionId || ''), shownAt: shownAt, liveQuestionId: live && live.questionId ? String(live.questionId) : '', liveShownAt: live && Number.isFinite(Number(live.shownAt)) ? Number(live.shownAt) : null, liveStatus: live && live.status ? String(live.status) : '' });
+ obsoleteDescriptive();
+ return false;
+}
+async function goDescriptiveNext(q){
     if (!await requireCurrentDescriptive(q)) return;
     var n = descriptiveNextNumber(q.number);
     var y = Number(q.year) || 2025;
@@ -4672,9 +4763,10 @@ function planFirstFieldIsDescriptive(plan) {
       app.style.opacity = '';
       if (manual) myAt = Math.max(Date.now(), myAt + 1);
       state.question = null; state.next = null; state.answered = false;
-      if (recentPreview) lastRenderedSignature = null;
+      if (recentPreview || manual) lastRenderedSignature = null;
       recentPreview = false;
-      render(restored);
+      manualRestoreInProgress = manual;
+      try { render(restored); } finally { manualRestoreInProgress = false; }
       saveRecentView(restored); return true;
     } catch (e) {
       if (button) { button.disabled = false; button.textContent = '学習画面を復元'; }
