@@ -1673,17 +1673,7 @@ async function restoreStudyView(env, id, state, now) {
       published.menu?.body && published.menu.sessionId === id)
     return { ...identity, status:'menu', menu:published.menu,
       explanationQuestionId:published.questionId, restored:true };
-  // Issue #5: a plan saved and started in this chat opens its first question directly.
-  // The resume menu and the source-ready idle screen must not intercept it, even when the restored session already has progress.
   console.log("[issue5-log] restore-study-view", JSON.stringify({ sessionId: id, learnerId: state.learnerId, resumePending: !!state.resumePending, planFields: state.plan?.orderedFields ?? null, historyCount: Object.keys(state.history ?? {}).length, descriptiveCurrent: !!state.descriptiveCurrent, overviewOnly: !!(cat && cat.overviewOnly) }));
-  // A graded answer that is waiting to be shown again must not be skipped: restore shows its grade first, even when the plan was started in this chat.
-const restorableGrade = state.lastExplanation?.grade?.questionId && state.lastExplanation?.question?.questionId === state.lastExplanation.grade.questionId;
-if (!restorableGrade && await planStartedInThisChat(env, state)) {
-    const startedState = { ...state, resumePending: false };
-    await saveSession(env, id, startedState, now);
-    console.log("[issue5-log] restore-plan-start", JSON.stringify({ sessionId: id, learnerId: state.learnerId }));
-    return { ...(await nextView(env, id, startedState, now, {})), restored: true };
-  }
   if (state.resumePending && state.learnerId && !(await studyStartedInThisChat(env, state.learnerId))) {
     // iOSのツール記述が旧版のままでも、既存のrestoreStudyViewから再開ボタンを確実に描画できる。
     return { ...resumeReadyView(id, state), restored: true };
@@ -1727,6 +1717,20 @@ if (!restorableGrade && await planStartedInThisChat(env, state)) {
   if (state.aiDiag?.status === 'running') {
     const d = await diagStep(env, id, state, now, { action: 'start' });
     return { ...identity, ...d };
+  }
+  // Issue #5: a plan saved and started in this chat opens its first question directly.
+  // The resume menu and the source-ready idle screen must not intercept it, even when the restored session already has progress.
+  // 計画開始分岐は、確認問題・初期診断（aiDiag）の復元より後ろに置く。
+  // 計画開始の印は開始後しばらく真のままなので、先に置くと確認問題の途中や
+  // 初期診断の途中で画面を切り替えて戻ったときに、それらを飛ばして次問を返してしまう。
+  // 再開メニュー（resumePending）は studyStartedInThisChat で抑止済みのため、ここで十分。
+  // A graded answer that is waiting to be shown again must not be skipped: restore shows its grade first, even when the plan was started in this chat.
+const restorableGrade = state.lastExplanation?.grade?.questionId && state.lastExplanation?.question?.questionId === state.lastExplanation.grade.questionId;
+if (!restorableGrade && await planStartedInThisChat(env, state)) {
+    const startedState = { ...state, resumePending: false };
+    await saveSession(env, id, startedState, now);
+    console.log("[issue5-log] restore-plan-start", JSON.stringify({ sessionId: id, learnerId: state.learnerId }));
+    return { ...(await nextView(env, id, startedState, now, {})), restored: true };
   }
   const cur = state.current;
   const saved = state.lastExplanation;
@@ -2160,7 +2164,9 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
     }
     const nextPlan = updated.plan;
     // 計画を改めて承認したときは、前回の自由入力論点に拘束されない。
-    await saveSession(env, id, { ...updated, activeTopic: null }, now);
+  // 前回の採点表示（lastExplanation）も残さない。残すと計画開始分岐の採点ガードが
+  // 以後ずっと効き、同じセッションで計画を立て直しても計画開始が働かなくなる。
+    await saveSession(env, id, { ...updated, activeTopic: null, lastExplanation: null }, now);
     var savedKeyShape = qlpKeyShape(id);
     var rawKeyShape = qlpKeyShape(parts[2]);
     issue5Log('plan-save', { isUuid: savedKeyShape.isUuid, length: savedKeyShape.length, prefix8: savedKeyShape.prefix8, rawIsUuid: rawKeyShape.isUuid, rawLength: rawKeyShape.length, rawPrefix8: rawKeyShape.prefix8, keyMatchesRaw: id === parts[2], hasStartMode: startMode != null, startMode: startMode ?? null, questionPreference: formatPref ?? null, firstOrderedField: Array.isArray(ordered) && ordered.length > 0 ? ordered[0] : null, hasOrderedFields: Array.isArray(ordered) && ordered.length > 0, orderedFieldCount: Array.isArray(ordered) ? ordered.length : 0 });

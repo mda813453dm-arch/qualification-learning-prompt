@@ -205,3 +205,66 @@ test("snapshot without a plan start still shows the resume menu", async () => {
   const snapshot = await mcpSnapshot(env, reopened.body.sessionId);
   assert.equal(snapshot.status, "resumeReady");
 });
+
+test("確認問題の途中では計画開始分岐より確認問題の復元が返る", async () => {
+  const { env, call } = setup(Date.parse("2026-12-13T07:00:00Z"));
+  const { learnerId } = await startAfternoonSession(call);
+  await seedAnsweredProgress(env, learnerId);
+  env.now = Date.parse("2026-12-13T10:00:00Z");
+  const reopened = await call("POST", "/v1/sessions", { qualificationId: "land_surveyor", sources: [] });
+  const { sessionId, learnerId: eveningLearnerId } = reopened.body;
+  await seedJobDone(env, eveningLearnerId);
+  env.now = Date.parse("2026-12-13T10:01:00Z");
+  await call("POST", "/v1/sessions/" + sessionId + "/plan", {
+    orderedFields: DESCRIPTIVE_FIRST, methodChoice: "balanced", reviewPreset: "ai",
+    startMode: "descriptive", questionPreference: "descriptive",
+  });
+  await call("POST", "/v1/study/start", { qualificationName: "land_surveyor", learnerId: eveningLearnerId, sessionId });
+  // 確認問題の途中（1問回答済み、次の確認問題が表示中）で画面を切り替えて戻った状態。
+  const key = "ses/" + sessionId;
+  const record = JSON.parse(await env.STORE.get(key));
+  record.state.confirmation = {
+    fieldId: DESCRIPTIVE_FIRST[0], count: 1, correct: 1,
+    challenge: { id: "confirm-2", question: "確認問題2", choices: ["ア", "イ"], answerIndex: 0 },
+  };
+  record.state.itemMode = "check";
+  await env.STORE.put(key, JSON.stringify(record));
+  const snapshot = await mcpSnapshot(env, sessionId);
+  assert.equal(snapshot.status, "confirmation_question");
+  assert.equal(snapshot.challengeId, "confirm-2");
+});
+
+test("採点後に同じセッションで計画を立て直して開始すると計画開始が働く", async () => {
+  const { env, call } = setup(Date.parse("2026-12-13T07:00:00Z"));
+  const { learnerId } = await startAfternoonSession(call);
+  await seedAnsweredProgress(env, learnerId);
+  env.now = Date.parse("2026-12-13T10:00:00Z");
+  const reopened = await call("POST", "/v1/sessions", { qualificationId: "land_surveyor", sources: [] });
+  const { sessionId, learnerId: eveningLearnerId } = reopened.body;
+  await seedJobDone(env, eveningLearnerId);
+  const plan = {
+    orderedFields: DESCRIPTIVE_FIRST, methodChoice: "balanced", reviewPreset: "ai",
+    startMode: "descriptive", questionPreference: "descriptive",
+  };
+  env.now = Date.parse("2026-12-13T10:01:00Z");
+  await call("POST", "/v1/sessions/" + sessionId + "/plan", plan);
+  await call("POST", "/v1/study/start", { qualificationName: "land_surveyor", learnerId: eveningLearnerId, sessionId });
+  const first = await mcpSnapshot(env, sessionId);
+  assert.equal(first.status, "sourceUnavailable");
+  // 択一を1問採点した状態（lastExplanation が残る）を再現する。
+  const key = "ses/" + sessionId;
+  const record = JSON.parse(await env.STORE.get(key));
+  record.state.lastExplanation = {
+    question: { questionId: "q-graded" },
+    grade: { questionId: "q-graded", correct: true },
+  };
+  await env.STORE.put(key, JSON.stringify(record));
+  // 同じセッションで計画を立て直して開始する。
+  env.now = Date.parse("2026-12-13T10:02:00Z");
+  await call("POST", "/v1/sessions/" + sessionId + "/plan", plan);
+  const afterPlan = JSON.parse(await env.STORE.get(key));
+  assert.equal(afterPlan.state.lastExplanation, null);
+  await call("POST", "/v1/study/start", { qualificationName: "land_surveyor", learnerId: eveningLearnerId, sessionId });
+  const snapshot = await mcpSnapshot(env, sessionId);
+  assert.equal(snapshot.status, "sourceUnavailable");
+});

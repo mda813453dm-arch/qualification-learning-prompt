@@ -34,3 +34,29 @@ test("itemStart saved startMode", () => {
   assert.ok(body.includes("r.startMode === 'descriptive'"));
 });
 });
+
+test("openDescriptiveQuestion は問題文を含めず引数と応答状態を記録し、表示済みと言わない", async () => {
+  const logs = [];
+  const originalLog = console.log;
+  console.log = (...args) => logs.push(args.join(" "));
+  let res;
+  try {
+    res = await handleRpc(
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "openDescriptiveQuestion", arguments: { sessionId: SID, year: 2025, section: "午後", number: 21 } } },
+      async () => ({ status: 200, body: { status: "descriptiveQuestion", sessionId: SID, question: { questionId: "desc-2025-pm-21", year: 2025, section: "午後", number: 21, text: "問題文そのもの", shownAt: 123 } } }),
+      { widget: true },
+    );
+  } finally {
+    console.log = originalLog;
+  }
+  assert.equal(res.error, undefined);
+  const line = logs.find((l) => l.includes("open-descriptive-question"));
+  assert.ok(line, logs.join("\n"));
+  const recorded = JSON.parse(line.slice(line.indexOf("{")));
+  assert.deepEqual(recorded, { year: 2025, section: "午後", number: 21, status: "descriptiveQuestion", questionId: "desc-2025-pm-21" });
+  assert.ok(!line.includes("問題文そのもの"));
+  const modelText = (res.result.content || []).map((c) => c.text || "").join("\n");
+  assert.match(modelText, /学習画面へ送った/);
+  assert.match(modelText, /切り替わらなければ知らせてほしい/);
+  assert.ok(!modelText.includes("学習画面に表示済み"));
+});

@@ -707,9 +707,10 @@ a{color:inherit}
   }
 
   // 診断：画面が動いたことを、エンジンの記録に残す（中身は送らない）。iPhone のアプリで画面が出ない原因を調べるため
-  function diag(k){
+  function diag(k, detail){
     // 学習用メニューのスキーマ外の値を送らない。初期化完了後の専用ツールのみ。
     var args = { stage: k, version: '${WIDGET_VERSION}' };
+    if (detail) args.diag = detail;
     if (!bridgeReady && !(window.openai && window.openai.callTool)) return;
     callTool('reportUiEvent', args).catch(function(){});
   }
@@ -1203,6 +1204,17 @@ a{color:inherit}
   var sid = data.sessionId || '';  if (data.status !== 'descriptiveQuestion' && data.status !== 'descriptiveReveal' && data.status !== 'descriptiveActions') return false;
   if (sid && currentSessionId && sid !== currentSessionId) return false;
   return true;
+}
+// 未回答の択一が表示中のとき、サーバ状態の読み直しをどう扱うか。
+// 'keep': 同じ問題なので表示を保つ。'replace': 同じ問題の採点、または表示中の択一より
+// 新しく出された記述式（shownAt が新しい）なので置き換える。'skip': それ以外は捨てる。
+function restoreGuardAction(restored, displayedQuestion) {
+  if (!restored || !displayedQuestion) return 'replace';
+  if (restored.status === 'question' && restored.question?.questionId === displayedQuestion.questionId) return 'keep';
+  if (restored.status === 'restoredGrade' && restored.grade?.questionId === displayedQuestion.questionId) return 'replace';
+  if (restored.status === 'descriptiveQuestion' && restored.question
+    && Number(restored.question.shownAt || 0) > Number(displayedQuestion.shownAt || 0)) return 'replace';
+  return 'skip';
 }
   function render(data){
     if (sourceManagerOpen && data?.restored) return;
@@ -4601,8 +4613,25 @@ function planFirstFieldIsDescriptive(plan) {
       // iPhoneの定期ポーリングが、回答前の公式問題と入力中の選択肢を
       // 異なる学習状態へ勝手に置換しない。同一問の採点保存が確認できた時だけ例外。
       if (!manual && hasView && state.question && !state.answered && !recentPreview) {
-        if (restored.status === 'question' && restored.question?.questionId === state.question.questionId) return true;
-        if (!(restored.status === 'restoredGrade' && restored.grade?.questionId === state.question.questionId)) return true;
+        var guardAction = restoreGuardAction(restored, state.question);
+        if (guardAction === 'keep') return true;
+        if (guardAction === 'skip') {
+          // 置き換えを止めた理由（どの状態を捨てたか）を記録する。同じ捨て方の繰り返しは1回だけ。
+          var skipKey = [restored.status || '', state.question.questionId || '',
+            restored.question?.questionId || restored.grade?.questionId || ''].join('|');
+          if (window.__qlpRestoreGuardSkipKey !== skipKey) {
+            window.__qlpRestoreGuardSkipKey = skipKey;
+            diag('restore_guard_skip', {
+              reason: 'unanswered_question_shown',
+              discardedStatus: String(restored.status || ''),
+              displayedId: String(state.question.questionId || ''),
+              restoredId: String(restored.question?.questionId || restored.grade?.questionId || ''),
+              displayedAt: Number(state.question.shownAt || 0),
+              restoredAt: Number(restored.question?.shownAt || 0)
+            });
+          }
+          return true;
+        }
       }
       // 明示的な再開だけ所有枠を切り替える。自動復元は元の枠を奪わない。
       if (locked && !manual) return false;

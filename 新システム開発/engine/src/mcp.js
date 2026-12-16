@@ -67,7 +67,7 @@ const source = {
   },
 };
 const sessionId = { type: 'string', description: 'startSession / importHandoff で受け取った sessionId' };
-const UI_STAGES = ['bridge_ready', 'legacy_ready', 'render_onboarding', 'render_question', 'render_other', 'android_scroll_diag'];
+const UI_STAGES = ['bridge_ready', 'legacy_ready', 'render_onboarding', 'render_question', 'render_other', 'android_scroll_diag', 'restore_guard_skip'];
 // Android実機のスクロール診断値（集計値のみ）。識別子・学習内容は受け付けない。
 const DIAG_KEY = /^[A-Za-z][A-Za-z0-9]{0,15}$/;
 const DIAG_MAX_KEYS = 64;
@@ -124,11 +124,11 @@ export const TOOLS = [
     inputSchema: { type: 'object', required: ['stage', 'version'], additionalProperties: false, properties: { stage: { type: 'string', enum: UI_STAGES }, version: { type: 'string', enum: ACCEPTED_WIDGET_VERSIONS }, diag: { type: 'object', description: 'android_scroll_diag の集計値のみ（数値・真偽・160文字以内の文字列）' } } },
     local: (a) => {
       if (!UI_STAGES.includes(a.stage) || !ACCEPTED_WIDGET_VERSIONS.includes(a.version) || Object.keys(a).some((k) => !['stage', 'version', 'diag'].includes(k))) return null;
-      if (a.diag !== undefined && a.stage !== 'android_scroll_diag') return null;
+      if (a.diag !== undefined && a.stage !== 'android_scroll_diag' && a.stage !== 'restore_guard_skip') return null;
       const diag = sanitizeScrollDiag(a.diag);
       if (diag === null) return null;
       if (diag) { console.log(JSON.stringify({ event: 'widget_scroll_diag', version: a.version, diag })); return { status: 'recorded' }; }
-      console.log(JSON.stringify({ event: 'widget_ui', stage: a.stage, version: a.version }));
+      console.log(JSON.stringify({ event: 'widget_ui', stage: a.stage, version: a.version, ...(diag ? { diag } : {}) }));
       return { status: 'recorded' };
     },
   },
@@ -820,7 +820,7 @@ export function forModel(body) {
       number: body.question?.number, gradingMode: 'none',
       howToProceed: body.status === 'descriptiveReveal'
         ? '利用者が「解答・解説を表示」を押した。AIが参考解答を提示する場合、先にgetDescriptiveContextで当該原本問題を読み、公式模範解答と呼ばず、図表・数値を確認できない場合は推測で補わない。土地（午前問11・午後問21）の座標計算・面積計算が必要な小問では三角関数と複素数（通常の座標法も含み、方位・座標・頂点順序を原本照合）の両方を解説する。面積は省略せずConjgとImagを使い、A→B→G→EならAbs(Imag(A*Conjg(B)+B*Conjg(G)+G*Conjg(E)+E*Conjg(A)))/2、対角線AGとBEならAbs(Imag((A-G)*Conjg(B-E)))/2で計算する。複素数は関数電卓で再現できるようArg/Abs/Conjg/Real/Imag・r∠θ・a+bi・STO/RCL/M等から必要な機能名と実際の入力式・途中結果を示し、最後に計算を照合する。DEG設定と角度象限・丸めを明示し、機種ごとの固定キー操作は発明しない。建物（午後問22）には不要な座標計算を追加しない。問題文・表・図を再掲せず、AI参考解説の全文をMarkdownで内部作成し、チャット本文に先出しせずshowDescriptiveActions({sessionId,questionId,shownAt,explanationMarkdown:解説全文,answerSummary:[{number:1,answer:問1の結論},…全小問]})を呼ぶ。解答一覧はチャットに書かず学習枠内の先頭に表示し、未確認の小問には「未確認」と明記する。これにより解説と操作ボタンが同一画面内で縦に連続表示され、次の問題を開くとボタンも消える。成功後は解説をチャットに二重表示しない。土地の全年度の午前11・午後21では、問1から最後の小問まで各設問を省略せず、目的→原本数値・条件→根拠→通常解法（座標法・三角関数など）→該当する場合だけ複素数・関数電卓による別解→検算・丸めの順に解説する。複素数だけの解説は禁止。見出しは『## 問1』など、数式は本文から独立した行、座標はMarkdown表、途中計算は適度に改行し、長文一段落にしない。『公式模範解答ではない』の注意は冒頭1回のみ。回答できない小問は推測せず未確認と明記する。公式模範解答と称さず採点しない。ツールが呼べない・失敗した場合も解説本文と番号選択肢をチャットに代替表示しない。現在の学習枠への登録は未完了だと伝える。'
-        : '公式原本の記述式問題は学習画面に表示済み。択一式の番号回答や採点は行わず、解答・解説を表示ボタンの押下を待つ。',
+        : '公式原本の記述式問題を学習画面へ送った。画面が切り替わらなければ知らせてほしいと利用者に伝える。択一式の番号回答や採点は行わず、解答・解説を表示ボタンの押下を待つ。',
     };
   }
   if (body.status === 'sourceUnavailable') {
@@ -1139,6 +1139,16 @@ export async function handleRpc(msg, callApi, { widget = false, baseUrl = '' } =
       const res = m === 'GET' && /^\/v1\/explanation-ref\/E-[A-Za-z0-9_-]{16}$/.test(path)
         ? await readExplanationRef(callApi, decodeURIComponent(path.split('/').at(-1)))
         : await callApi(m, path, body);
+  if (tool.name === 'openDescriptiveQuestion') {
+    // 問題文は含めず、引数（年・部・問）と応答の状態だけを記録する。
+    console.log('[issue5-log]', 'open-descriptive-question', JSON.stringify({
+      year: args.year ?? null,
+      section: args.section ?? null,
+      number: args.number ?? null,
+      status: res.body?.status ?? null,
+      questionId: res.body?.question?.questionId ?? res.body?.questionId ?? null,
+    }));
+  }
       // 明示指定の公式問は初期画面を経由しない。出題成功・対象問未登録の双方を同じ問題画面へ返す。
       if (widget && tool.name === 'startSession' && args.requestedQuestion &&
           res.status < 400 && res.body?.sessionId) {
