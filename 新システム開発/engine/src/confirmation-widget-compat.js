@@ -103,9 +103,9 @@ export function confirmationWidgetHtml(originalHtml) {
   // so use one concise, complete user-visible instruction per registration.
   html = replaceOnce(html,
 `          else await ask(data.fieldName + 'の確認問題第' + position + '問をregisterConfirmationQuestionに登録して画面に表示してください。',
-            data.fieldName + 'の確認問題・第' + position + '問を作成して学習画面に登録する');`,
+            data.fieldName + 'の確認問題・第' + position + '問を作成して学習画面に登録する' + (data.confirmationRef ? '（照会番号：' + data.confirmationRef + '）' : ''));`,
 `          else await ask(data.fieldName + 'の確認問題・第' + position +
-            '問を作成し、本文・選択肢・正答・簡易解説を学習画面に登録してください。');`,
+            '問を作成し、本文・選択肢・正答・簡易解説を学習画面に登録してください。' + (data.confirmationRef ? '（照会番号：' + data.confirmationRef + '）' : ''));`,
     'confirmation-pending-retry');
 
   html = replaceOnce(html,

@@ -1573,9 +1573,13 @@ function restoreGuardAction(restored, displayedQuestion) {
         try {
           if (bankReady) await registerPreparedConfirmation(data.fieldName, position, idForConfirmation);
           else await ask(data.fieldName + 'の確認問題第' + position + '問をregisterConfirmationQuestionに登録して画面に表示してください。',
-            data.fieldName + 'の確認問題・第' + position + '問を作成して学習画面に登録する');
+            data.fieldName + 'の確認問題・第' + position + '問を作成して学習画面に登録する' + (data.confirmationRef ? '（照会番号：' + data.confirmationRef + '）' : ''));
         } finally { if (button.isConnected) button.disabled = false; }
-      };
+      
+  // [issue5] ボタンの再押下でも確認待ちポーリングを再開する。
+  confirmationPollGeneration++;
+  checkPollId = confirmationPollGeneration;
+  checkPublished(0);};
       if (bankReady) {
         // 出題前に教材内の正答・全選択肢・簡易解説をエンジンへ登録する。採点は必ずエンジン側。
         // 二重実行でも既存challengeがあればエンジンが同じ問を返す。
@@ -1588,7 +1592,7 @@ function restoreGuardAction(restored, displayedQuestion) {
       }
       // 他資格のAI作成問題は従来どおりだが、登録前に新しい枠を作ることはしない。
       var checkPollId = ++confirmationPollGeneration;
-      var checkDelays = [2000, 3000, 5000, 8000, 12000];
+      var checkDelays = [2000, 3000, 5000, 8000, 12000, 15000, 20000, 25000, 30000];
       function checkPublished(index){
         if (index >= checkDelays.length || checkPollId !== confirmationPollGeneration) return;
         setTimeout(async function(){

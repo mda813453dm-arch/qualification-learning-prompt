@@ -26,8 +26,8 @@ return 'pause';
 function startupRestorePaused(){
     if (hasView) return;
     hasView = true;
-    app.innerHTML = '<div class="notice" role="alert">現在の学習画面を照合できませんでした。学習記録を変更せず、表示を止めています。</div>';
-    scrollUp(); fit();
+    app.innerHTML = '<div class="notice" role="alert">表示しているカードが古い可能性があります。現在の学習画面と照合できなかったため、学習記録を変更せず、表示を止めています。</div>';
+    fit();
   }
   function isStartupOnboarding(data){
     return data?.status === 'needPlan' && !data.planReady &&

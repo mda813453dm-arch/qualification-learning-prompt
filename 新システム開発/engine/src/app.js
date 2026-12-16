@@ -45,6 +45,7 @@ const MAX_BODY = 16 * 1024 * 1024;
 const SESSION_TTL_S = 26 * 60 * 60; // ancillary images, source metadata and handoff lookups
 const SESSION_RECORD_TTL_S = 60 * 60; // only the session record is deleted after one idle hour
 const LESSON_REF_PATTERN = /^L-[A-Za-z0-9_-]{16}$/;
+const CONFIRMATION_REF_PATTERN = /^C-[A-Za-z0-9_-]{16}$/;
 const lessonRefKey = (ref) => `lesson/request/${ref}`;
 const SESSION_MS = 60 * 60 * 1000; // inactivity is measured by user actions, not background refreshes
 const STEP_BUDGET_MS = 15000;
@@ -1426,6 +1427,7 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
     return { status: 'confirmation_pending', sessionId: id,
       fieldName: cat?.fields?.[state.confirmation.fieldId] ?? '今の分野',
       position: state.confirmation.count + 1, total: 3,
+      ...(state.confirmation?.confirmationRef ? {confirmationRef: state.confirmation.confirmationRef} : {}),
       notice: 'この分野の確認問題3問が終了していません。確認問題の画面で続けてください。' };
   }
   const cat = Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId);
@@ -1760,6 +1762,7 @@ async function restoreStudyView(env, id, state, now) {
       journey: { fieldIndex: fields.indexOf(check.fieldId) + 1, fieldTotal: fields.length, fieldNames: fields.map((fid) => cat.fields[fid]) } };
     return { ...identity, status: 'confirmation_pending', position: check.count + 1, total: 3,
       fieldName: cat?.fields?.[check.fieldId] ?? '今の分野',
+      ...(check.confirmationRef ? {confirmationRef: check.confirmationRef} : {}),
       notice: '保存した確認問題の続きです。同じ分野・同じ問数から再開してください。' };
   }
   const fixChallenge = state.remediation?.required && state.remediation.challenge;
@@ -2530,10 +2533,11 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
     const explanation = typeof b.explanation === 'string' ? b.explanation.trim() : '';
     if (explanation && (explanation.length < 12 || explanation.length > 2500)) throw new HttpError(400, 'CONFIRMATION_EXPLANATION_INVALID');
     const challenge = { id: crypto.randomUUID(), question, choices, correctAnswer: correct, explanation, prepared: b.prepared === true, createdAt: now };
-    await saveSession(env, id, { ...state, itemMode: 'check', publishedLesson: null,
+    await saveSession(env, id, { ...state, itemMode: 'check', publishedLesson: null, descriptiveCurrent: null,
       confirmation: { ...check, challenge } }, now);
+  console.log(JSON.stringify({event:'issue5-log', action:'registerConfirmationQuestion', sessionId:id, fieldId: check.fieldId, count: check.count+1, position: check.count+1, total:3}));
     return json(200, { status: 'confirmation_question', sessionId: id, challengeId: challenge.id,
-      question, choices, prepared: challenge.prepared, position: check.count + 1, total: 3, fieldName, journey });
+      question, choices, prepared: challenge.prepared, position: check.count + 1, total: 3, ...(check.confirmationRef ? {confirmationRef: check.confirmationRef} : {}), fieldName, journey });
   }
 
   if (method === 'POST' && parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'confirmation' && parts[4] === 'answer' && parts.length === 5) {
@@ -2875,11 +2879,14 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       state.pendingLessonRef && !state.publishedLesson && (!state.confirmation || prematureExplanationConfirmation(state));
     const lessonRef = mode === 'explain' ? (pendingSameField ? state.pendingLessonRef : 'L-' + randomBytes(12).toString('base64url')) : null;
     if (lessonRef && !pendingSameField) await env.STORE.put(lessonRefKey(lessonRef), JSON.stringify({ sessionId: id, fieldId: fid, createdAt: now }), { expirationTtl: SESSION_TTL_S });
+const confirmationRef = mode === 'check' ? (existingCheck?.confirmationRef ?? 'C-' + randomBytes(12).toString('base64url')) : null;
+if (confirmationRef && confirmationRef !== existingCheck?.confirmationRef) await env.STORE.put(lessonRefKey(confirmationRef), JSON.stringify({ sessionId: id, fieldId: fid, createdAt: now }), { expirationTtl: SESSION_TTL_S });
     await saveSession(env, id, { ...state, focusField: null, set, itemMode: mode,
       pendingLessonRef: lessonRef, publishedLesson: null, publishedExplanation: null,
-      confirmation: mode === 'check' ? (existingCheck ?? { fieldId: fid, count: 0, correct: 0, challenge: null }) : null }, now);
+      confirmation: mode === 'check' ? (existingCheck ? {...existingCheck, confirmationRef} : { fieldId: fid, count: 0, correct: 0, challenge: null, confirmationRef }) : null, descriptiveCurrent: mode === 'check' ? null : state.descriptiveCurrent }, now);
     return json(200, { status: 'item', sessionId: id, fieldName: cat.fields[fid], mode,
       ...(lessonRef ? { lessonRef } : {}),
+  ...(confirmationRef ? {confirmationRef} : {}),
       journey: { fieldIndex: studyFieldOrder(state, cat).indexOf(fid) + 1, fieldTotal: studyFieldOrder(state, cat).length, fieldNames: studyFieldOrder(state, cat).map((fid) => cat.fields[fid]) } });
   }
 
@@ -2937,7 +2944,14 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
 
   // 画面が発行した一時参照番号から、同じ採点済み問題だけを読む。
   // AIが元の会話のsessionIdを失っても問題を推測しない。参照番号は秘密鍵付きの96ビットの照合符号で1時間有効。
-  if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'explanation-ref' && parts.length === 3) {
+  if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'confirmation-ref' && parts.length === 3) {
+  const ref = parts[2];
+  if (!CONFIRMATION_REF_PATTERN.test(ref)) throw new HttpError(400, 'CONFIRMATION_REF_INVALID', '照会番号の形式が正しくありません。');
+  const savedConfirmationRef = await env.STORE.get(lessonRefKey(ref), 'json');
+  if (!savedConfirmationRef?.sessionId || !savedConfirmationRef?.fieldId) throw new HttpError(404, 'CONFIRMATION_REF_EXPIRED', '照会番号の有効期限が切れています。');
+  return json(200, {sessionId: savedConfirmationRef.sessionId, fieldId: savedConfirmationRef.fieldId});
+}
+if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'explanation-ref' && parts.length === 3) {
     const ref = parts[2];
     if (!/^E-[A-Za-z0-9_-]{16}$/.test(ref)) throw new HttpError(400, 'EXPLANATION_REF_INVALID');
     const savedRef = await env.STORE.get(`eref/${ref}`, 'json');
