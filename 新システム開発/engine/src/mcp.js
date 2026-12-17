@@ -1026,6 +1026,31 @@ const fail = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { 
  * JSON-RPC の1件を処理する。callApi(method, path, body) は認証済みで API を呼び、{status, body} を返す。
  * 通知（id が無いもの）は null を返す。
  */
+/** openDescriptiveQuestion の呼び出し元をログ用に整える。問題文・個人情報は入れない（Issue #5、記名：Duet）。 */
+export function openDescriptiveCaller(args, params, widget, res) {
+  const str = (v, n = 40) => (typeof v === 'string' ? v.slice(0, n) : null);
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const o = args && typeof args.origin === 'object' && args.origin !== null ? args.origin : null;
+  const origin = o ? {
+    via: str(o.via, 16), frame: str(o.frame, 16), frameAgeSec: num(o.frameAgeSec), seq: num(o.seq),
+    action: str(o.action, 24), trusted: typeof o.trusted === 'boolean' ? o.trusted : null, pointer: str(o.pointer, 12),
+    msSinceTap: num(o.msSinceTap), shownQuestionId: str(o.shownQuestionId, 80),
+    callers: Array.isArray(o.callers) ? o.callers.filter((c) => typeof c === 'string').slice(0, 4).map((c) => c.slice(0, 40)) : [],
+    bridge: str(o.bridge, 12),
+  } : null;
+  const meta = params && typeof params._meta === 'object' && params._meta !== null ? params._meta : {};
+  return {
+    sessionId: str(args?.sessionId, 64), year: num(args?.year), number: num(args?.number),
+    // 午後の部の問21は土地、問22は建物（ログを読みやすくするための見出し）
+    area: args?.number === 21 ? '土地' : args?.number === 22 ? '建物' : null,
+    widgetConnection: !!widget, hasOrigin: !!origin, origin,
+    // _meta は値に利用者の地域などが入りうるので、キー名だけ残す。
+    metaKeys: Object.keys(meta).filter((k) => typeof k === 'string').slice(0, 20).map((k) => k.slice(0, 60)),
+    status: res?.body?.status ?? null,
+    questionId: res?.body?.question?.questionId ?? res?.body?.questionId ?? null,
+  };
+}
+
 export async function handleRpc(msg, callApi, { widget = false, baseUrl = '' } = {}) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(msg?.id, -32600, 'Invalid Request');
   const isNotification = msg.id === undefined;
@@ -1168,6 +1193,8 @@ const [m, path, body] = tool.api(args);
       diagramHttpsCount,
       diagramUrlsAbsolute: diagramBlocks.length > 0 && diagramHttpsCount === diagramBlocks.length,
     }));
+    // 誰が開いたか（画面の枠・押されたボタン・呼び出し元）。origin が無ければAIの呼び出しか、ホストが引数を落とした。
+    console.log('[issue5-log]', 'open-descriptive-caller', JSON.stringify(openDescriptiveCaller(args, params, widget, res)));
   }
       // 明示指定の公式問は初期画面を経由しない。出題成功・対象問未登録の双方を同じ問題画面へ返す。
       if (widget && tool.name === 'startSession' && args.requestedQuestion &&

@@ -2,8 +2,8 @@
 import { widgetHtml as render } from './widget-v211.js';
 import { WIDGET_VERSION as RELEASE } from './widget-v211.js';
 export { WIDGET_MIME, PREPARED_LESSONS } from './widget-v211.js';
-export const WIDGET_URI = 'ui://qlp/question-v9212.html';
-export const WIDGET_VERSION = '2026-12-06.9212';
+export const WIDGET_URI = 'ui://qlp/question-v9213.html';
+export const WIDGET_VERSION = '2026-12-06.9213';
 // Issue #5: do not leave the outer frame at the height before placement.
 const OLD_PLACEMENT = `    app.style.paddingTop = pad > base ? pad + 'px' : '';
     app.classList.toggle('qlp-placed-at-view', pad > base);`;

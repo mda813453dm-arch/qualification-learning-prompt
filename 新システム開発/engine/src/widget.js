@@ -2289,8 +2289,10 @@ function descriptiveNextNumber(current){
   return order[(idx + 1) % order.length];
 }
 function descriptiveSupportedYears(){
+    // 【分岐2：年度範囲】2007〜2009年度を含める（水野さん決定 2026-12-17）。1周は19問。
+    // 含めない場合は下限を 2010 に戻す（1周16問）。サーバ側は 2007〜2025 に対応済み（descriptive.js）。
     var years = [];
-    for (var y = 2025; y >= 2010; y--) years.push(y);
+    for (var y = 2025; y >= 2007; y--) years.push(y);
     return years;
 }
 function descriptiveShownKey(year, number){
@@ -2305,26 +2307,47 @@ function descriptiveHistoryKeys(history){
     });
     return keys;
 }
+// 「次の記述式」は表示中と同じ問番号のまま別年度へ進む（土地と建物を混ぜない。水野さん依頼 2026-12-17 14:54）。
+// 【分岐3：問11】問11も同じ扱い（問11→別年度の問11。水野さん決定 2026-12-17）。
+// 計画の分野順（descriptiveOrderedNumbers）はここでは使わない。分野を変えるときは「年度・問題を選び直す」から選ぶ。
 function descriptiveNextTarget(current, shown){
     shown = shown || {};
-    var order = descriptiveOrderedNumbers();
+    var number = Number(current && current.number);
+    if ([11, 21, 22].indexOf(number) === -1) return null;
     var years = descriptiveSupportedYears();
-    var candidates = [];
-    years.forEach(function(y){
-        order.forEach(function(n){ candidates.push({year: y, number: n}); });
-    });
-    var start = -1;
-    for (var i = 0; i < candidates.length; i++) {
-        if (candidates[i].year === Number(current.year) && candidates[i].number === Number(current.number)) { start = i; break; }
-    }
-    for (var k = 1; k <= candidates.length; k++) {
-        var c = candidates[(start + k) % candidates.length];
-        if (!shown[descriptiveShownKey(c.year, c.number)]) return c;
+    var start = years.indexOf(Number(current.year)); // 範囲外・未指定なら -1 → 最新年度から探す
+    for (var k = 1; k <= years.length; k++) {
+        var y = years[(start + k) % years.length];
+        if (!shown[descriptiveShownKey(y, number)]) return {year: y, number: number};
     }
     return null;
 }
-function descriptiveResetShownHistory(){
-    state.descriptiveShownKeys = {};
+// 指定した問番号の出題済み記録だけを消す（建物が一周しても土地の記録は残す）。番号なしなら全部消す。
+function descriptiveResetShownHistory(number){
+    var keys = state.descriptiveShownKeys || {};
+    if (number === undefined || number === null) { state.descriptiveShownKeys = {}; return; }
+    var n = String(Number(number));
+    Object.keys(keys).forEach(function(k){ if (k.split('-')[1] === n) delete keys[k]; });
+    state.descriptiveShownKeys = keys;
+}
+// 「次の記述式」の読み込み中表示。押した直後に3つのボタンを止め、ボタンの真下に読み込み中を出す。
+// 画面上部の共通表示（qlpBusy）は sticky で、長い問題文の下にあるボタン付近からは見えないため、ボタンの所に出す。
+function descriptiveNavSetBusy(busy){
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    ['nextDescriptive', 'backDescriptive', 'returnMcq'].forEach(function(id){
+        var b = document.getElementById(id);
+        if (b) b.disabled = !!busy;
+    });
+    var next = document.getElementById('nextDescriptive');
+    if (next) next.textContent = busy ? '次の記述式を読み込んでいます…' : '次の記述式へ';
+    var status = document.getElementById('descriptiveNextStatus');
+    if (busy) {
+        var row = next && next.parentNode;
+        if (!status && row && row.insertAdjacentHTML)
+            row.insertAdjacentHTML('afterend', '<div id="descriptiveNextStatus" class="notice" role="status" aria-live="polite">次の記述式を読み込んでいます…</div>');
+    } else if (status && status.parentNode) {
+        status.parentNode.removeChild(status);
+    }
 }
 function descriptiveSeedShownHistory(history){
     if (state.descriptiveShownSeeded) return;
@@ -2524,23 +2547,57 @@ async function requireCurrentDescriptive(q){
  return false;
 }
 async function goDescriptiveNext(q){
-    if (!await requireCurrentDescriptive(q)) return;
-    descriptiveSeedShownHistory(q.descriptiveHistory);
-    descriptiveMarkShown(q.year, q.number);
-    var target = descriptiveNextTarget(q, state.descriptiveShownKeys || {});
-    if (!target) {
-        descriptiveResetShownHistory();
-        target = descriptiveNextTarget(q, state.descriptiveShownKeys || {});
-    }
-    var n = target.number;
-    var y = target.year;
+    // 読み込み中の二度押しで2問開かないよう、処理中は受け付けない。
+    if (state.descriptiveNextBusy) return;
+    state.descriptiveNextBusy = true;
+    descriptiveNavSetBusy(true);
+    var navToken = (state.descriptiveNextToken || 0) + 1;
+    state.descriptiveNextToken = navToken;
+    // 読み込み中表示の戻し忘れ対策：約30秒たっても終わらない場合はボタンと処理中フラグだけ戻す。
+    // 裏の呼び出し自体は止めない（後から結果が返って描画された場合はそのまま）。
+    var navWatchdog = (typeof setTimeout === 'function') ? setTimeout(function(){
+      if (state.descriptiveNextToken === navToken && state.descriptiveNextBusy) {
+        state.descriptiveNextBusy = false;
+        descriptiveNavSetBusy(false);
+      }
+    }, 30000) : null;
+    if (navWatchdog && typeof navWatchdog.unref === 'function') navWatchdog.unref();
+    var shownNext = false;
+    var oldNext = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('nextDescriptive') : null;
     try {
-      var v = await callTool('openDescriptiveQuestion', {
-        sessionId: state.sessionId, year: y, section: n === 11 ? '午前の部' : '午後の部', number: n
-      });
-      if (!v || v.error || v.status !== 'descriptiveQuestion') throw new Error('DESCRIPTIVE_NEXT_FAILED');
-      render(v);
-    } catch(e){ app.insertAdjacentHTML('beforeend','<div class="notice" role="alert">次の記述式を開けませんでした。もう一度操作してください。</div>'); }
+      if ([11, 21, 22].indexOf(Number(q && q.number)) === -1) return;
+      if (!await requireCurrentDescriptive(q)) return;
+      descriptiveSeedShownHistory(q.descriptiveHistory);
+      descriptiveMarkShown(q.year, q.number);
+      var target = descriptiveNextTarget(q, state.descriptiveShownKeys || {});
+      if (!target) {
+          // 【分岐1：全年度を出し終えたとき】同じ番号の最新年度（2025）へ戻って続ける（水野さん決定 2026-12-17）。
+          // 「知らせて止まる」にする場合は、ここで通知を出して return する。
+          descriptiveResetShownHistory(q.number);
+          descriptiveMarkShown(q.year, q.number);
+          target = descriptiveNextTarget({ year: null, number: q.number }, state.descriptiveShownKeys || {});
+      }
+      if (!target) { app.insertAdjacentHTML('beforeend','<div class="notice" role="alert">次の記述式を開けませんでした。「年度・問題を選び直す」から選んでください。</div>'); return; }
+      var n = target.number;
+      var y = target.year;
+      try {
+        var v = await callTool('openDescriptiveQuestion', {
+          sessionId: state.sessionId, year: y, section: n === 11 ? '午前の部' : '午後の部', number: n
+        });
+        if (!v || v.error || v.status !== 'descriptiveQuestion') throw new Error('DESCRIPTIVE_NEXT_FAILED');
+        render(v);
+        shownNext = true;
+      } catch(e){ app.insertAdjacentHTML('beforeend','<div class="notice" role="alert">次の記述式を開けませんでした。もう一度操作してください。</div>'); }
+    } finally {
+      if (typeof clearTimeout === 'function' && navWatchdog) clearTimeout(navWatchdog);
+      // 戻し忘れ対策のタイマーが先に動いた後や、別の「次の記述式」が始まった後では、ここでは触らない。
+      if (state.descriptiveNextToken === navToken) {
+        state.descriptiveNextBusy = false;
+        // 次の問題を表示できなかったとき、または表示処理が古い画面を残したとき（render が新しさの比較で描画を見送る場合）はボタンを戻す。
+        var stillOld = !!oldNext && typeof document !== 'undefined' && document.getElementById && document.getElementById('nextDescriptive') === oldNext;
+        if (!shownNext || stillOld) descriptiveNavSetBusy(false);
+      }
+    }
   }
   function bindDescriptiveNavigation(q){
     descriptiveSeedShownHistory(q.descriptiveHistory);

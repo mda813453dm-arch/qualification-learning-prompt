@@ -279,6 +279,44 @@ const studyOpenKey = (lid) => `lrnopen/${lid}`;
 // 利用者が答えた学習段階（1〜4）。解説の深さを合わせるため、引継ぎIDごとに残す（期限なし）
 const learnerProfileKey = (lid) => `lrnprof/${lid}`;
 
+const STAGE_NAMES = { 1: '未着手', 2: '基礎学習中', 3: '応用学習中', 4: '過去問演習中' };
+/** 記述式の問番号から分野名を引く（土地家屋調査士：午前11=測量・記述、午後21=土地、午後22=建物）。 */
+function handoffDescriptiveArea(h, fieldNames) {
+  const n = Number(h?.number);
+  const byNumber = { 11: 'l2', 21: 'l4', 22: 'l5' };
+  const fid = byNumber[n];
+  return fid && fieldNames[fid] ? fieldNames[fid] : null;
+}
+/** 「次の記述式」で飛ばす判断に使う閲覧記録は、いま進行中の学習で開いたものだけにする。
+ *  学習者IDの記録には前日・前回の閲覧も残るため、そのまま渡すと年度が飛び、
+ *  画面に出ていない問を「出した」とみなしてしまう。 */
+async function currentStudyDescriptiveHistory(env, state) {
+  const all = state?.descriptiveHistory ?? {};
+  const lid = validLearnerId(state?.learnerId);
+  const studyId = lid ? await env.STORE.get(lastStudyKey(lid)) : null;
+  const study = studyId ? await env.STORE.get(studyKey(studyId), 'json') : null;
+  if (!study || study.endedAt != null || !Number.isFinite(study.startedAt)) return {};
+  return Object.fromEntries(Object.entries(all).filter(([, h]) => Number.isFinite(h?.viewedAt) && h.viewedAt >= study.startedAt));
+}
+/** 画面で保存した免除・学習段階・試験日から、引継ぎの資格情報を作る（無い項目は入れない）。 */
+async function handoffQualificationFromState(env, st, cat, learnerId) {
+  const out = {};
+  if (st.exemption === 'confirmed') {
+    const names = (cat?.exemption?.excludeFields ?? []).map((f) => cat?.fields?.[f] ?? f);
+    out.exemption = names.length ? `あり（${names.join('・')}を免除）` : 'あり';
+  } else if (st.exemption === 'no') out.exemption = 'なし';
+  else if (st.exemption === 'pending') out.exemption = '確認中';
+  const profile = learnerId ? await env.STORE.get(learnerProfileKey(learnerId), 'json') : null;
+  const stage = stageNumber(profile?.stage);
+  if (stage) out.stage = `${stage}：${STAGE_NAMES[stage]}`;
+  const examDate = st.plan?.examDate;
+  if (typeof examDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(examDate)) {
+    out.examDate = examDate;
+    out.examYear = `${examDate.slice(0, 4)}年度`;
+  }
+  return out;
+}
+
 /** 引継ぎIDの記録から再開するときの状態。出題したまま答えていない問は残す（再開したらその問から続ける）。 */
 function resumed(saved) {
   const cur = saved.current;
@@ -641,7 +679,7 @@ export async function openDescriptive(env, id, state, now, requested, checkedSpe
     descriptiveHistory: { ...(fresh.descriptiveHistory ?? {}),
       [spec.questionId]: { year: spec.year, section: spec.section, number: spec.number, viewedAt: freshNow,
         viewed: true, gradingMode: 'none' } } }, freshNow);
-  return descriptiveView(current, id, false, fresh.descriptiveHistory);
+  return descriptiveView(current, id, false, await currentStudyDescriptiveHistory(env, fresh));
 }
 
 // AIアプリが sessionId の代わりに引継ぎIDや学習の番号（studyId）を送ってくることがあるので、
@@ -2278,7 +2316,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       await saveSession(env, id, { ...state, descriptiveCurrent: updated,
         descriptiveHistory: { ...(state.descriptiveHistory ?? {}),
           [key]: { ...oldHistory, revealedAt: updated.revealedAt, gradingMode: 'none' } } }, now);
-      return json(200, descriptiveView(updated, id, true, state.descriptiveHistory));
+      return json(200, descriptiveView(updated, id, true, await currentStudyDescriptiveHistory(env, state)));
     }
     // AI解説と操作ボタンを同一ウィジェットに描画する。解説を別のチャット本文に
     // 出すと、その「後」にツールを呼べず、ボタンだけが取り残されるため。
@@ -2431,7 +2469,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       await saveSession(env, id, updated, now);
       return json(200, await nextView(env, id, updated, now, { want: null }));
     }
-    if (state.descriptiveCurrent && !want) return json(200, descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, state.descriptiveHistory));
+    if (state.descriptiveCurrent && !want) return json(200, descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)));
     // 「おまかせ」へ明示変更した場合は、未回答問の読取再表示になっても
     // 旧論点への固定を解除する。未回答問・採点履歴そのものには手を付けない。
     const nextState = clearTopic ? { ...state, activeTopic: null } : state;
@@ -2481,7 +2519,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       } catch { /* 期限切れの新セッションなら既存の学習状態を使う */ }
     }
     if (state.descriptiveCurrent && await studyStartedInThisChat(env, state.learnerId))
-      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, state.descriptiveHistory), restored: true });
+      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)), restored: true });
     return json(200, { ...await restoreStudyView(env, id, state, now), restored: true });
   }
 
@@ -3361,6 +3399,17 @@ if (method === 'POST' && url.pathname === '/v1/study/start') {
         if (!input.qualification?.settings && st.plan) {
           input = { ...input, qualification: { ...(input.qualification ?? {}), settings:
             `学習方法=${st.plan.methodChoice ?? '未確認'}、復習=${st.plan.reviewPreset ?? '未確認'}` } };
+        }
+        // 画面で選んだ免除・学習段階・試験日はエンジンに保存済み。AIが書かなくても引継ぎに載せる。
+        const qualificationFill = await handoffQualificationFromState(env, st, cat, study.learnerId);
+        const q0 = input.qualification ?? {};
+        const missing = Object.fromEntries(Object.entries(qualificationFill).filter(([k]) => !q0[k]));
+        if (Object.keys(missing).length) input = { ...input, qualification: { ...q0, ...missing } };
+        // 記述式だけを学んだ回も、閲覧した分野を「学習済みの領域」に残す（採点なしと明記）。
+        if (!(b.studiedAreas ?? []).length && written.length) {
+          const viewedAreas = [...new Set(written.map(([, h]) => handoffDescriptiveArea(h, fieldNames)).filter(Boolean))]
+            .map((a) => `${a}（記述式を閲覧・採点なし）`);
+          if (viewedAreas.length) input = { ...input, studiedAreas: [...(input.studiedAreas ?? []), ...viewedAreas] };
         }
         const skipped = (st.skipped ?? []).filter((x) => Number.isFinite(x.at) && x.at >= study.startedAt);
         if (skipped.length) {
