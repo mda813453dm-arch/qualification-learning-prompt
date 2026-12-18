@@ -395,7 +395,7 @@ a{color:inherit}
 .study-progress .progress-track{height:9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin:6px 0}
 .study-progress .progress-fill{height:100%;background:var(--acc)}
 .study-progress .progress-detail{font-size:13px;color:var(--sub);line-height:1.5}
-</style></head><body><div id="qlpBusy" class="qlp-busy" role="status" aria-live="polite" hidden><span class="qlp-busy-spinner" aria-hidden="true"></span><span id="qlpBusyMessage">処理しています…</span></div><div id="app" aria-live="polite"><h2>資格学習</h2><p>学習画面を読み込んでいます…</p><div class="notice">表示されない場合は「画面が表示されない」とチャットに入力してください。</div></div>
+</style></head><body><div id="qlpBusy" class="qlp-busy" role="status" aria-live="polite" hidden><span class="qlp-busy-spinner" aria-hidden="true"></span><span id="qlpBusyMessage">処理しています…</span></div><div id="app" aria-live="polite"><h2>資格学習</h2><p>学習画面を読み込んでいます…</p><div id="restoreLoading" class="notice" role="status">読み込んでいます…</div><div class="notice">表示されない場合は「画面が表示されない」とチャットに入力してください。</div></div>
 <script>
 (function(){
   var app = document.getElementById('app');
@@ -4824,6 +4824,8 @@ function planFirstFieldIsDescriptive(plan) {
     }
     if (!state.sessionId) { showRecovery('学習セッションの情報を取得できませんでした。新しい学習画面から再開してください。'); return false; }
     restoring = true;
+ var restoreLoading = document.getElementById('restoreLoading');
+ if (!restoreLoading && app && typeof app.insertAdjacentHTML === 'function') app.insertAdjacentHTML('beforeend', '<div id="restoreLoading" class="notice" role="status">読み込んでいます…</div>');
     var restoringAtTransition = foregroundTransitionSequence;
     var button = document.getElementById('reopenStudy') || document.getElementById('recoverStudy');
     var buttonLabel = button ? button.textContent : '';
@@ -4893,7 +4895,8 @@ function planFirstFieldIsDescriptive(plan) {
         if (retrySnapshot) retrySnapshot.onclick = function(){ restoreFromServer(true); };
       }
     } finally {
-      clearTimeout(buttonGuard); restoring = false;
+      clearTimeout(buttonGuard); restoring = false; var restoreLoading = document.getElementById('restoreLoading');
+ if (restoreLoading && typeof restoreLoading.remove === 'function') restoreLoading.remove();
       // 早期 return でも、残った「復元しています…」ボタンは元の文言に戻す。
       if (button && button.isConnected && button.textContent === '復元しています…'){
         button.disabled = false;
