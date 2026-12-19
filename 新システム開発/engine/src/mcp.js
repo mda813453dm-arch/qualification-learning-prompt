@@ -915,6 +915,7 @@ function legacyWidgetHtml(uri) {
   // stable HTML for that URI rather than delivering newer Android code under
   // an old URI. The latest v170 remains the default for refreshed connections.
   if (uri === WIDGET_URI) return widgetHtml();
+ if (uri === 'ui://qlp/question-v9212.html') return widgetHtml();
   if (uri === stable205Uri) return stable205Html();
   if (uri === STABLE_206_URI) return stable206Html();
   if (uri === STABLE_209_URI) return stable209Html();

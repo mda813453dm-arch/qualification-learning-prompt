@@ -89,7 +89,7 @@ const snapshotQ22 = { status: 'descriptiveQuestion', restored: true, question: {
 const snapshotQ23 = { status: 'descriptiveQuestion', restored: true, question: { questionId: 'desc-2025-23', year: 2025, number: 23, shownAt: 300 } };
 
 test('issue5-restore-loading: initial html shows the loading notice', () => {
-  const notice = '<div id="restoreLoading" class="notice" role="status">読み込んでいます…</div>';
+  const notice = '<div id="restoreLoading" class="notice" role="status"><span class="qlp-spinner" aria-hidden="true"></span>読み込んでいます…</div>';
   assert.ok(widgetHtml().includes(notice));
   assert.ok(currentWidgetHtml().includes(notice));
 });

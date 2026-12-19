@@ -26,8 +26,10 @@ return 'pause';
 function startupRestorePaused(){
     if (hasView) return;
     hasView = true;
-    app.innerHTML = '<div class="notice" role="alert">表示しているカードが古い可能性があります。現在の学習画面と照合できなかったため、学習記録を変更せず、表示を止めています。</div>';
-    fit();
+    app.innerHTML = '<div class="notice" role="alert">表示しているカードが古い可能性があります。現在の学習画面と照合できなかったため、学習記録を変更せず、表示を止めています。</div><button type="button" id="startupRestoreFetch">最新の学習画面を取得</button>';
+    var fetchBtn = document.getElementById('startupRestoreFetch');
+    if (fetchBtn) fetchBtn.onclick = function(){ restoreFromServer(true); };
+ fit();
   }
   function isStartupOnboarding(data){
     return data?.status === 'needPlan' && !data.planReady &&
@@ -69,30 +71,59 @@ function startupRestorePaused(){
         renderFocusTurn === check.turn &&
         (!inputSid || inputSid === sid) && (!state.sessionId || state.sessionId === sid);
     }
-    Promise.resolve().then(function(){
-      return callTool('getStudySnapshot', {sessionId:sid, publishedExplanationOnly:true});
-    }).then(function(view){
-      if (!stillCurrent()) {
-        if (startupNeedPlanCheck === check && !hasView && !locked) startupRestorePaused();
-        return;
-      }
-      if (view?.sessionId !== sid) { startupRestorePaused(); return; }
-      if (view?.status === 'menu' && view?.explanationQuestionId &&
-          view?.menu?.kind === 'next' && view.menu.sessionId === sid && view.menu.body) {
-        render(view);
-      } else if (view?.status === 'noPublishedExplanation') {
-        render(data);  // Genuine onboarding on the exact same existing session is unchanged.
-      } else if (startupSnapshotAction(view, sid) === 'restoreFull') {
-Promise.resolve().then(function(){ return callTool('getStudySnapshot', {sessionId: sid}); }).then(function(full){
-if (full && full.sessionId === sid && stillCurrent()) render(full); else startupRestorePaused();
-}).catch(function(){ startupRestorePaused(); });
-} else startupRestorePaused();
-    }).catch(function(){
-      if (startupNeedPlanCheck === check && !hasView && !locked) startupRestorePaused();
-    }).finally(function(){
-      if (startupNeedPlanCheck === check) startupNeedPlanCheck = null;
-    });
-    return true;
+     var startupSnapshotRetryPending = false;
+ var startupSnapshotFullPending = false;
+ function startupSnapshotClearCheck(){ if (startupNeedPlanCheck === check) startupNeedPlanCheck = null; }
+ function startupSnapshotScheduleRetry(attempt, reason, fetchFn){
+  if (attempt >= 3) return false;
+  var delay = [1000, 2000, 4000][attempt];
+  diag('startup_snapshot_retry', {attempt: attempt + 1, delay: delay, reason: reason});
+  startupSnapshotRetryPending = true;
+  setTimeout(function(){
+   startupSnapshotRetryPending = false;
+   if (!stillCurrent()) { startupSnapshotClearCheck(); return; }
+   fetchFn(attempt + 1);
+  }, delay);
+  return true;
+ }
+ function fetchStartupSnapshotFull(attempt){
+  startupSnapshotFullPending = true;
+  Promise.resolve().then(function(){ return callTool('getStudySnapshot', {sessionId: sid}); }).then(function(full){
+   startupSnapshotFullPending = false;
+   if (full && full.sessionId === sid && stillCurrent()) { render(full); startupSnapshotClearCheck(); return; }
+   if ((!full || full.sessionId !== sid) && stillCurrent() && startupSnapshotScheduleRetry(attempt, 'missing', fetchStartupSnapshotFull)) return;
+   startupRestorePaused(); startupSnapshotClearCheck();
+  }).catch(function(){
+   startupSnapshotFullPending = false;
+   if (stillCurrent() && startupSnapshotScheduleRetry(attempt, 'error', fetchStartupSnapshotFull)) return;
+   startupRestorePaused(); startupSnapshotClearCheck();
+  });
+ }
+ function fetchStartupSnapshotPublished(attempt){
+  Promise.resolve().then(function(){ return callTool('getStudySnapshot', {sessionId:sid, publishedExplanationOnly:true}); }).then(function(view){
+   if (!stillCurrent()) {
+    if (startupNeedPlanCheck === check && !hasView && !locked) startupRestorePaused();
+    startupSnapshotClearCheck();
+    return;
+   }
+   if (view?.sessionId !== sid) {
+    if (startupSnapshotScheduleRetry(attempt, 'missing', fetchStartupSnapshotPublished)) return;
+    startupRestorePaused(); startupSnapshotClearCheck(); return;
+   }
+   if (view?.status === 'menu' && view?.explanationQuestionId && view?.menu?.kind === 'next' && view?.menu?.sessionId === sid && view?.menu?.body) { render(view); startupSnapshotClearCheck(); }
+   else if (view?.status === 'noPublishedExplanation') { render(data); startupSnapshotClearCheck(); }
+   else if (startupSnapshotAction(view, sid) === 'restoreFull') { fetchStartupSnapshotFull(0); }
+   else { startupRestorePaused(); startupSnapshotClearCheck(); }
+  }).catch(function(){
+   if (stillCurrent() && startupSnapshotScheduleRetry(attempt, 'error', fetchStartupSnapshotPublished)) return;
+   if (startupNeedPlanCheck === check && !hasView && !locked) startupRestorePaused();
+   startupSnapshotClearCheck();
+  }).finally(function(){
+   if (!startupSnapshotRetryPending && !startupSnapshotFullPending) startupSnapshotClearCheck();
+  });
+ }
+ fetchStartupSnapshotPublished(0);
+return true;
   }
 `;
   const messageStart = "  window.addEventListener('message', function(e){\n    if (e.source !== window.parent)";

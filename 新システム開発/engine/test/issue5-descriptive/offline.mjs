@@ -51,7 +51,7 @@ export async function compatibility(){
  assert.deepEqual(cr.slice(1).map(z=>z.uri).sort(),br.map(z=>z.uri).sort());
  const x=await rpc('resources/read',{uri},baseline);assert.equal(x.error?.code,-32602);
  const nonApp=await rpc('resources/read',{uri},handle,'/mcp');assert.equal(nonApp.error?.code,-32601);
- const c=(await rpc('resources/read',{uri})).result.contents[0];assert.match(c.text,/2026-12-06\.9212/);
+ const c=(await rpc('resources/read',{uri})).result.contents[0];assert.match(c.text,/2026-12-06\.9213/); const cur=(await rpc('resources/read',{uri:'ui://qlp/question-v9213.html'})).result.contents[0]; assert.equal(c.text,cur.text);
  assert.match(c.text,/function descriptiveTopicTarget/);
  for(const {uri:u} of br){
    const a=(await rpc('resources/read',{uri:u},baseline)).result.contents[0];

@@ -349,6 +349,9 @@ button{word-break:keep-all;overflow-wrap:normal;line-break:strict;text-wrap:bala
 .import-spinner{display:inline-block;width:16px;height:16px;margin-right:8px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-3px;animation:import-spin .8s linear infinite}
 @keyframes import-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.import-spinner{animation:none}}
+.qlp-spinner{display:inline-block;width:16px;height:16px;margin-right:8px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:-3px;animation:qlp-spin .8s linear infinite}
+@keyframes qlp-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.qlp-spinner{animation:none}}
 .row button#licensedStart{width:100%;min-height:56px;background:var(--acc);color:var(--bg);border-color:var(--acc);font-size:19px;box-shadow:0 3px 9px rgba(0,0,0,.12)}
 .import-action-status{font-size:15px;font-weight:700;padding:8px 10px;border-left:4px solid var(--acc);background:var(--accbg);margin:8px 0}
 .import-action-status.busy::before{content:'';display:inline-block;width:14px;height:14px;margin-right:8px;border:3px solid var(--acc);border-right-color:transparent;border-radius:50%;vertical-align:-3px;animation:import-spin .8s linear infinite}
@@ -395,7 +398,7 @@ a{color:inherit}
 .study-progress .progress-track{height:9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin:6px 0}
 .study-progress .progress-fill{height:100%;background:var(--acc)}
 .study-progress .progress-detail{font-size:13px;color:var(--sub);line-height:1.5}
-</style></head><body><div id="qlpBusy" class="qlp-busy" role="status" aria-live="polite" hidden><span class="qlp-busy-spinner" aria-hidden="true"></span><span id="qlpBusyMessage">処理しています…</span></div><div id="app" aria-live="polite"><h2>資格学習</h2><p>学習画面を読み込んでいます…</p><div id="restoreLoading" class="notice" role="status">読み込んでいます…</div><div class="notice">表示されない場合は「画面が表示されない」とチャットに入力してください。</div></div>
+</style></head><body><div id="qlpBusy" class="qlp-busy" role="status" aria-live="polite" hidden><span class="qlp-busy-spinner qlp-spinner" aria-hidden="true"></span><span id="qlpBusyMessage">処理しています…</span></div><div id="app" aria-live="polite"><h2>資格学習</h2><p><span class="qlp-spinner" aria-hidden="true"></span>学習画面を読み込んでいます…</p><div id="restoreLoading" class="notice" role="status"><span class="qlp-spinner" aria-hidden="true"></span>読み込んでいます…</div><div class="notice">表示されない場合は「画面が表示されない」とチャットに入力してください。</div></div>
 <script>
 (function(){
   var app = document.getElementById('app');
@@ -2344,7 +2347,7 @@ function descriptiveNavSetBusy(busy){
     if (busy) {
         var row = next && next.parentNode;
         if (!status && row && row.insertAdjacentHTML)
-            row.insertAdjacentHTML('afterend', '<div id="descriptiveNextStatus" class="notice" role="status" aria-live="polite">次の記述式を読み込んでいます…</div>');
+            row.insertAdjacentHTML('afterend', '<div id="descriptiveNextStatus" class="notice" role="status" aria-live="polite"><span class="qlp-spinner" aria-hidden="true"></span>次の記述式を読み込んでいます…</div>');
     } else if (status && status.parentNode) {
         status.parentNode.removeChild(status);
     }
@@ -4825,7 +4828,7 @@ function planFirstFieldIsDescriptive(plan) {
     if (!state.sessionId) { showRecovery('学習セッションの情報を取得できませんでした。新しい学習画面から再開してください。'); return false; }
     restoring = true;
  var restoreLoading = document.getElementById('restoreLoading');
- if (!restoreLoading && app && typeof app.insertAdjacentHTML === 'function') app.insertAdjacentHTML('beforeend', '<div id="restoreLoading" class="notice" role="status">読み込んでいます…</div>');
+ if (!restoreLoading && app && typeof app.insertAdjacentHTML === 'function') app.insertAdjacentHTML('beforeend', '<div id="restoreLoading" class="notice" role="status"><span class="qlp-spinner" aria-hidden="true"></span>読み込んでいます…</div>');
     var restoringAtTransition = foregroundTransitionSequence;
     var button = document.getElementById('reopenStudy') || document.getElementById('recoverStudy');
     var buttonLabel = button ? button.textContent : '';
