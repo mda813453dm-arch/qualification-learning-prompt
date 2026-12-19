@@ -612,6 +612,7 @@ a{color:inherit}
   // 自動ポーリングや診断には表示しない。％は実測できないので表示しない。
   var busySequence = 0, busyTimers = [];
   function clearBusyTimers(){ busyTimers.forEach(clearTimeout); busyTimers = []; }
+ function qlpSpin(el) { try { el.insertBefore(document.createElement("span"), el.firstChild).classList.add("qlp-spinner"); el.firstChild.setAttribute("aria-hidden", "true"); } catch(e) {} }
   function beginBusy(message){
     var bar = document.getElementById('qlpBusy');
     if (!bar || bar === app) return 0;
@@ -890,6 +891,7 @@ var manualRestoreInProgress = false;
     if (app.querySelectorAll) app.querySelectorAll('button,input,select,textarea').forEach(function(control){ control.disabled = true; });
     app.insertAdjacentHTML('afterbegin', '<div class="notice" id="recentPreviewNotice" role="status">前回の画面を表示しています。最新の学習状態を照合中です…</div>');
     scrollUp();
+  try { qlpSpin(document.getElementById("recentPreviewNotice")); } catch(e) {}
     // 内容が同じでも、再取得後は入力・操作ボタンを必ず作り直す。
     lastRenderedSignature = null;
     return true;
@@ -917,11 +919,13 @@ var manualRestoreInProgress = false;
     app.innerHTML = '<h2>過去問の追加・登録状況</h2>' +
       '<div id="sourceManageStatus" class="notice" role="status">登録状況を確認しています。解答履歴と現在の問題は変更しません。</div>' +
       '<div class="row"><button type="button" id="sourceManageBack">学習中の問題に戻る</button></div>';
+  try { qlpSpin(sourceManageStatus); } catch(e) {}
     scrollUp();
     async function goBack(){
       if (!sourceManagerOpen) return;
       var statusNode = document.getElementById('sourceManageStatus');
       if (statusNode) statusNode.textContent = '保存済みの学習画面を復元しています。';
+  try { qlpSpin(statusNode); } catch(e) {}
       // 誤答・採点後に古い未回答の問題を再表示しない。read-only で最新の状態を読む。
       try {
         var snapshot = await callTool('getStudySnapshot', {sessionId:sameSession});
@@ -1119,6 +1123,7 @@ var manualRestoreInProgress = false;
             }catch(err){
               status.textContent='登録状況を再確認中です。学習履歴は保持しています。';
             }
+  try { qlpSpin(status); } catch(e) {}
             if(++attempts<36 && sourceManagerOpen && status.isConnected)
               setTimeout(refresh,7000);
           }
@@ -1135,6 +1140,7 @@ var manualRestoreInProgress = false;
         landArchiveBtn.disabled = true;
         landArchiveBtn.textContent = '旧年度の過去問を登録中…';
         if (notice) notice.textContent = '対象年度のPDFを取得し、問題・正答を検証しています。学習履歴はそのままです。';
+  try { qlpSpin(notice); } catch(e) {}
         try {
           var result = await callTool('importLandSurveyorArchive',{sessionId:sameSession});
           if (!result || result.error || result.status !== 'archivedImportQueued')
@@ -1165,6 +1171,7 @@ var manualRestoreInProgress = false;
               if (!processing.length) return;
             } catch(e){
               notice.textContent = '登録状況を再確認中です。既存の回答・復習記録は維持しています。';
+  try { qlpSpin(notice); } catch(e) {}
             }
             if (++checks < 48 && sourceManagerOpen && notice && notice.isConnected)
               setTimeout(refreshLandArchive,7000);
@@ -1745,6 +1752,7 @@ function restoreGuardAction(restored, displayedQuestion) {
         this.disabled = true;
         progressBox.textContent = '許諾を確認しています。';
         try {
+  try { qlpSpin(progressBox); } catch(e) {}
           var r = await callTool('confirmUploadRights', {sessionId: state.sessionId, year: 0, confirmed: true});
           if (!r || r.error || r.status !== 'uploadPermissionConfirmed' || !r.allYears) throw new Error('RIGHTS_CONFIRM_FAILED');
           licensedConsentSessionId = state.sessionId;
@@ -1776,6 +1784,7 @@ function restoreGuardAction(restored, displayedQuestion) {
         var node = document.getElementById('licensedFileStatus');
         if (!node) return;
         node.textContent = message;
+  if (error) { } else { try { qlpSpin(node); } catch(e) {} }
         node.setAttribute('role', error ? 'alert' : 'status');
         node.classList.toggle('busy', selectingPdf && !error);
       }
@@ -1948,6 +1957,7 @@ function restoreGuardAction(restored, displayedQuestion) {
             : staged.length ? '公式正答の確認待ちです。確認できた年度から出題できます。'
             : uploaded.length ? '登録済みの年度があります。「公式過去問を解く」から進めます。'
             : 'まだ登録済み問題はありません。PDFの送信後に自動確認します。';
+  try { qlpSpin(notice); } catch(e) {}
         } catch(err) {
           var notice = document.getElementById('licensedAutoStatus');
           if (notice) notice.textContent = '登録状況を取得できません。接続が戻れば自動で再確認します。';
@@ -1981,6 +1991,7 @@ function restoreGuardAction(restored, displayedQuestion) {
         var button = this, status = document.getElementById('customsImportStatus');
         button.disabled = true;
         button.textContent = '公式PDFを取得しています…';
+  try { qlpSpin(button); } catch(e) {}
         status.textContent = '税関の公式問題・別冊・正答を取得し、原本を照合しています。登録できた年度のみ出題可能になります。';
         try {
           var result = await callTool('importOfficialCustoms2025', {sessionId:state.sessionId});
@@ -2009,6 +2020,7 @@ function restoreGuardAction(restored, displayedQuestion) {
                  next?.status === 'sourceUnavailable' ? '検証済みの問題がまだありません。' :
                  '出題可能になるまで確認します。') +
                 ' PDFの再添付は不要です。';
+  try { qlpSpin(status); } catch(e) {}
             } catch(err) {
               if (locked || generation !== customsPollGeneration || !status.isConnected) return;
               status.textContent = '登録状況の通信確認に失敗しました。学習履歴を保持し、自動で再確認します。';
@@ -2071,6 +2083,7 @@ function restoreGuardAction(restored, displayedQuestion) {
           running = true; input.disabled = true;
           status.textContent = 'PDFを送信しています。登録が完了するまで出題可能とは表示しません。';
           try {
+  try { qlpSpin(status); } catch(e) {}
             var refs = [];
             for (var f of selected) {
               var uploaded = await host.uploadFile(f);
@@ -2087,6 +2100,7 @@ function restoreGuardAction(restored, displayedQuestion) {
             if (!questionPdfs.length) throw new Error('QUESTION_PDF_REQUIRED');
             status.textContent = '登録・正答照合を開始しています。完了した年度から利用できます。';
             var result = await callTool('attachPdfBatchFromPicker',{sessionId:state.sessionId,questionPdfs:questionPdfs,answerPdfs:answerPdfs});
+  try { qlpSpin(status); } catch(e) {}
             if (!result || result.error || result.status !== 'attachedBatch') throw new Error(result?.error || 'REGISTER_FAILED');
             var errors = Array.isArray(result.results) ? result.results.filter(function(x){return x.status === 'failed';}) : [];
             var partial = Number(result.queued || 0) + Number(result.existing || 0);
@@ -2656,6 +2670,7 @@ async function goDescriptiveNext(q){
     app.innerHTML = '<h2>' + esc(q.year) + '年度 ' + esc(q.section) + ' 問' + esc(q.number) + '｜解説の準備中</h2>' +
       '<div class="notice" role="status">AI参考解答・解説をこの学習枠内に登録しています。確認できた解説の直下に操作ボタンを表示します。採点はしません。</div>' +
       '<div class="row"><button id="retryDescriptivePublish">解説の登録状況を再確認する</button></div>';
+  try { qlpSpin(app.querySelector(".notice")); } catch(e) {}
     if (!publishDescriptive(q, 'reveal')) return;
     scrollUp();
     document.getElementById('retryDescriptivePublish').onclick = function(){ waitForPublishedDescriptive(q); };
@@ -2856,6 +2871,7 @@ async function goDescriptiveNext(q){
       button.parentNode.insertAdjacentElement('afterend',notice);
     }
     notice.textContent = '元の学習記録を確認中です。学習を新しく開始しません。';
+  try { qlpSpin(notice); } catch(e) {}
     try {
       var snap = await callTool('getStudySnapshot', {sessionId:sessionId});
       if (serial !== mandatoryCheckSerial || state.sessionId !== sessionId || locked) return;
@@ -2876,6 +2892,7 @@ async function goDescriptiveNext(q){
       // 根拠確認済み分野は同じ学習枠から直接登録。ChatGPTの誤セッション起動を回避。
       if (bank && bank.length) {
         button.textContent = '確認問題を登録しています…';
+  try { qlpSpin(button); } catch(e) {}
         notice.textContent = '確認問題の正答を保存し、同じ学習画面に表示します。';
         var index = Math.max(0, Number(snap.attempts) || 0) % bank.length;
         var item = bank[index];
@@ -2891,7 +2908,9 @@ async function goDescriptiveNext(q){
       }
       // 未登録分野に限りAIへ作問依頼。対象セッションを必ず指示し、同一枠の保存を確認する。
       button.textContent = 'AI確認問題の登録待ち…';
+  try { qlpSpin(button); } catch(e) {}
       notice.textContent = 'この学習セッションの確認問題をAIが作成・登録しています。新しい学習を開始しません。';
+  try { qlpSpin(notice); } catch(e) {}
       var instruction = '既存の資格学習セッションID ' + sessionId +
         ' に限り、分野「' + targetField + '」のAI作成確認問題を1問作り、正答を先に固定してregisterRemediationQuestionへ登録してください。' +
         'startSession、startStudy、nextQuestionは絶対に呼ばないでください。別セッションに登録せず、確認問題本文をチャットへ出さないでください。';
@@ -3041,6 +3060,7 @@ async function goDescriptiveNext(q){
     button.disabled = true;
     var previous = button.textContent;
     button.textContent = '実践問題を確認しています…';
+  try { qlpSpin(button); } catch(e) {}
     try {
       var chosen = await callTool('chooseItem', { sessionId:sid, fieldName:field, mode:'practice' });
       if (!chosen || chosen.error || chosen.status !== 'item' || chosen.mode !== 'practice')
@@ -3091,6 +3111,7 @@ async function goDescriptiveNext(q){
       var b = document.getElementById('refreshLesson');
       if (b) { b.disabled = true; b.textContent = '確認しています…'; }
       try {
+  try { qlpSpin(button); } catch(e) {}
         var result = await callTool('getStudySnapshot', { sessionId: state.sessionId });
         // 自動照会中に利用者が確認・実践問題へ進んだ場合、古い解説で新画面を上書きしない。
         if (expectedGeneration !== lessonPollGeneration || locked || state.sessionId !== sid) return false;
@@ -3190,6 +3211,7 @@ async function goDescriptiveNext(q){
       var button = this;
       button.disabled = true;
       button.textContent = 'AI解説を依頼しています…';
+  try { qlpSpin(button); } catch(e) {}
       try {
         var response = await ask(lessonRequestMessage(field, lessonRef));
         if (!response || response.isError)
@@ -3279,6 +3301,7 @@ async function goDescriptiveNext(q){
             node = document.getElementById('lessonPracticeError');
           }
           node.textContent = message;
+  if (error) { } else { try { qlpSpin(node); } catch(e) {} }
         }
       });
     };
@@ -3318,6 +3341,7 @@ async function goDescriptiveNext(q){
         // 古い解説や選択ボタンを残したまま別のチャット回答が下に積み上がるのを防ぐ。
         app.innerHTML = '<h2>この分野の確認問題へ</h2><div class="notice" role="status">全3問の第1問を準備しています。問題は同じ学習枠に表示されます。</div>' +
           '<div class="row"><button id="lessonCheckRetry">第1問が表示されない場合は再試行</button></div>';
+  try { qlpSpin(app.querySelector(".notice")); } catch(e) {}
         scrollUp(true);
         document.getElementById('lessonCheckRetry').onclick = request;
         request();
@@ -3562,10 +3586,12 @@ async function goDescriptiveNext(q){
       scopeSelect.disabled = true;
       scopeSubmit.disabled = true;
       statusNode.textContent = '操作を受け付けました。学習を開始しています…';
+  try { qlpSpin(statusNode); } catch(e) {}
       fit();
       var waiting = setTimeout(function(){
         if (scopeSelect.isConnected && submitting)
           statusNode.textContent = '通信中です。学習記録は保持されています。しばらくお待ちください…';
+  try { qlpSpin(statusNode); } catch(e) {}
       }, 8000);
       try { await choose(choice); }
       catch(e) { statusNode.textContent = '学習を開始できませんでした。記録は保持されています。同じボタンで再試行できます。'; }
@@ -4321,6 +4347,7 @@ function planFirstFieldIsDescriptive(plan) {
           lessonRef: chosen?.lessonRef, journey:j,
           notice:preparedLessons[field] ? '基礎解説を表示しました。AIの追加解説は任意です。' : 'AIの基礎解説を準備しています。' });
         if (!preparedLessons[field]) ask(lessonRequestMessage(field, chosen?.lessonRef)).then(function(reply){
+  try { qlpSpin(notice); } catch(e) {}
           if (!reply || reply.isError) {
             var node = document.getElementById('lessonConnection');
             if (node) node.textContent = 'AI解説の依頼に失敗しました。画面のボタンから再試行できます。';
@@ -4381,6 +4408,7 @@ function planFirstFieldIsDescriptive(plan) {
           app.innerHTML = '<div class="notice" role="alert">学習条件の保存に失敗しました。条件を変えずに再試行してください。</div><div class="row"><button id="retryProfile">再試行</button></div>';
           document.getElementById('retryProfile').onclick = function(){ onboard(steps, got); };
         });
+  try { qlpSpin(app.querySelector(".notice")); } catch(e) {}
       return;
     }
     var h = ovHtml() + '<h2>' + esc(m.prompt) + '</h2><div class="choices">' + m.choices.map(function(c, i){ return '<button data-n="' + (i + 1) + '"><b>' + (i + 1) + '</b><span>' + esc(c) + '</span></button>'; }).join('') + '</div>';
@@ -4413,6 +4441,7 @@ function planFirstFieldIsDescriptive(plan) {
       progress.style.display = 'block';
       progress.setAttribute('role', isError ? 'alert' : 'status');
       progress.textContent = message;
+  if (isError) { } else { try { qlpSpin(progress); } catch(e) {} }
     }
     if (state.answered) { showProgress('採点処理中です。結果を確認しています。', false); return; }
     if (!state.question || !state.sessionId || !state.question.questionId) {
@@ -4491,6 +4520,7 @@ function planFirstFieldIsDescriptive(plan) {
     banner.setAttribute('role','status');
     banner.style.cssText='position:sticky;top:0;z-index:50;padding:16px;margin:8px 0;border:2px solid #3b82f6;border-radius:12px;background:#eff6ff;color:#102c54;font-weight:700;line-height:1.6';
     banner.textContent='AI詳細解説を依頼しています。ChatGPTの画面下部に「アクセスを許可」などの確認が表示された場合は、許可を選んでください。解説は確認後に表示されます。';
+  try { qlpSpin(banner); } catch(e) {}
     app.prepend(banner);
     banner.scrollIntoView({block:'start',behavior:'instant'});
     // 依頼だけで「解説完了」とせず、モデルがshowMenuへ保存するまで待機する。
@@ -4651,6 +4681,7 @@ function planFirstFieldIsDescriptive(plan) {
         var b = document.getElementById('checkExp');
         b.disabled = true;
         b.textContent = 'AI解説を追加しています…';
+  try { qlpSpin(button); } catch(e) {}
         loadExplanation(q.questionId, true).catch(function(){
           if (b.isConnected) { b.disabled = false; b.textContent = 'AI解説の追加を再試行'; }
           if (!document.getElementById('explanationError')) app.insertAdjacentHTML('beforeend', '<div class="notice" id="explanationError" role="alert">AI解説の依頼に失敗しました。公式正答・簡易解説はそのまま表示しています。</div>');
@@ -4833,6 +4864,7 @@ function planFirstFieldIsDescriptive(plan) {
     var button = document.getElementById('reopenStudy') || document.getElementById('recoverStudy');
     var buttonLabel = button ? button.textContent : '';
     if (button) { button.disabled = true; button.textContent = '復元しています…'; }
+  try { qlpSpin(button); } catch(e) {}
     var buttonGuard = setTimeout(function(){ if (restoring && button && button.isConnected) { button.disabled = false; button.textContent = '再度、学習画面を復元'; } }, 9000);
     try {
       var restored = await callTool('getStudySnapshot', { sessionId: state.sessionId });
@@ -4886,6 +4918,7 @@ function planFirstFieldIsDescriptive(plan) {
       recentPreview = false;
       manualRestoreInProgress = manual;
       try { render(restored); } finally { manualRestoreInProgress = false; }
+  try { scrollUp(); } catch(e) {}
       saveRecentView(restored); return true;
     } catch (e) {
       if (button) { button.disabled = false; button.textContent = '学習画面を復元'; }
@@ -4935,6 +4968,7 @@ function planFirstFieldIsDescriptive(plan) {
   function nextBelow(fallback, say){
     app.innerHTML = '<div id="nextStatus" class="notice" role="status">公式過去問を取得しています…</div>' +
       '<div class="row"><button id="nextHere" disabled>取得中…</button></div>';
+  try { qlpSpin(document.getElementById("nextStatus")); } catch(e) {} try { qlpSpin(document.getElementById("nextHere")); } catch(e) {}
     scrollUp(true);
     var busy = false;
     async function requestSame(){
@@ -4944,6 +4978,7 @@ function planFirstFieldIsDescriptive(plan) {
       if (btn) { btn.disabled = true; btn.textContent = '取得中…'; }
       var status = document.getElementById('nextStatus');
       if (status) status.textContent = '公式過去問を取得しています…';
+  try { qlpSpin(status); } catch(e) {}
       try {
         if (typeof fallback !== 'function') throw new Error('MISSING_NEXT_REQUEST');
         await fallback();
