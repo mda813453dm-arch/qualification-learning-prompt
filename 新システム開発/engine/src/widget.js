@@ -919,7 +919,7 @@ var manualRestoreInProgress = false;
     app.innerHTML = '<h2>過去問の追加・登録状況</h2>' +
       '<div id="sourceManageStatus" class="notice" role="status">登録状況を確認しています。解答履歴と現在の問題は変更しません。</div>' +
       '<div class="row"><button type="button" id="sourceManageBack">学習中の問題に戻る</button></div>';
-  try { qlpSpin(sourceManageStatus); } catch(e) {}
+  try { qlpSpin(document.getElementById('sourceManageStatus')); } catch(e) {}
     scrollUp();
     async function goBack(){
       if (!sourceManagerOpen) return;
@@ -1957,7 +1957,7 @@ function restoreGuardAction(restored, displayedQuestion) {
             : staged.length ? '公式正答の確認待ちです。確認できた年度から出題できます。'
             : uploaded.length ? '登録済みの年度があります。「公式過去問を解く」から進めます。'
             : 'まだ登録済み問題はありません。PDFの送信後に自動確認します。';
-  try { qlpSpin(notice); } catch(e) {}
+  if (running.length || staged.length) { try { qlpSpin(notice); } catch(e) {} }
         } catch(err) {
           var notice = document.getElementById('licensedAutoStatus');
           if (notice) notice.textContent = '登録状況を取得できません。接続が戻れば自動で再確認します。';
@@ -3074,7 +3074,7 @@ async function goDescriptiveNext(q){
         button.disabled = false;
         button.textContent = previous;
       }
-      notify('実践問題へ切り替えられませんでした。学習状態を保持しています。同じボタンで再試行してください。');
+      notify('実践問題へ切り替えられませんでした。学習状態を保持しています。同じボタンで再試行してください。', true);
     }
   }
   function showPendingLesson(data){
@@ -3111,7 +3111,7 @@ async function goDescriptiveNext(q){
       var b = document.getElementById('refreshLesson');
       if (b) { b.disabled = true; b.textContent = '確認しています…'; }
       try {
-  try { qlpSpin(button); } catch(e) {}
+  try { qlpSpin(b); } catch(e) {}
         var result = await callTool('getStudySnapshot', { sessionId: state.sessionId });
         // 自動照会中に利用者が確認・実践問題へ進んだ場合、古い解説で新画面を上書きしない。
         if (expectedGeneration !== lessonPollGeneration || locked || state.sessionId !== sid) return false;
@@ -3293,7 +3293,7 @@ async function goDescriptiveNext(q){
     if (lessonMenuPractice) lessonMenuPractice.onclick = function(){
       var menuField = m.fieldName || loadIds().field || '';
       var button = this;
-      openPracticeAfterLesson(menuField, state.sessionId, button, function(message){
+      openPracticeAfterLesson(menuField, state.sessionId, button, function(message, error){
         if (button.isConnected) {
           var node = document.getElementById('lessonPracticeError');
           if (!node) {
@@ -4347,7 +4347,6 @@ function planFirstFieldIsDescriptive(plan) {
           lessonRef: chosen?.lessonRef, journey:j,
           notice:preparedLessons[field] ? '基礎解説を表示しました。AIの追加解説は任意です。' : 'AIの基礎解説を準備しています。' });
         if (!preparedLessons[field]) ask(lessonRequestMessage(field, chosen?.lessonRef)).then(function(reply){
-  try { qlpSpin(notice); } catch(e) {}
           if (!reply || reply.isError) {
             var node = document.getElementById('lessonConnection');
             if (node) node.textContent = 'AI解説の依頼に失敗しました。画面のボタンから再試行できます。';
@@ -4681,7 +4680,7 @@ function planFirstFieldIsDescriptive(plan) {
         var b = document.getElementById('checkExp');
         b.disabled = true;
         b.textContent = 'AI解説を追加しています…';
-  try { qlpSpin(button); } catch(e) {}
+  try { qlpSpin(b); } catch(e) {}
         loadExplanation(q.questionId, true).catch(function(){
           if (b.isConnected) { b.disabled = false; b.textContent = 'AI解説の追加を再試行'; }
           if (!document.getElementById('explanationError')) app.insertAdjacentHTML('beforeend', '<div class="notice" id="explanationError" role="alert">AI解説の依頼に失敗しました。公式正答・簡易解説はそのまま表示しています。</div>');
@@ -4841,7 +4840,7 @@ function planFirstFieldIsDescriptive(plan) {
     // フレーム間の更新通知はscheduleFirstFrameRefreshで別途即座に反映する。
     if (ownedSession && !locked && !sourceManagerOpen && !document.hidden && bridgeReady && !restoring &&
         Date.now() - lastLocalInteractionAt > 30000)
-      restoreFromServer(false);
+      restoreFromServer(false, { fromPoll: true });
     setTimeout(studyViewPoll, 12000);
   }
   setTimeout(studyViewPoll, 4500);
@@ -4917,8 +4916,17 @@ function planFirstFieldIsDescriptive(plan) {
       if (recentPreview || manual) lastRenderedSignature = null;
       recentPreview = false;
       manualRestoreInProgress = manual;
+      var turnBeforeRender = (typeof renderFocusTurn === 'number') ? renderFocusTurn : undefined;
       try { render(restored); } finally { manualRestoreInProgress = false; }
-  try { scrollUp(); } catch(e) {}
+      var renderedNow = (typeof renderFocusTurn === 'number' && typeof turnBeforeRender === 'number') ? renderFocusTurn !== turnBeforeRender : true;
+      var resumeScroll = false;
+      try {
+        resumeScroll = !!(typeof window !== 'undefined' && window && window.__qlpScrollOnResume);
+        if (resumeScroll) window.__qlpScrollOnResume = false;
+      } catch (e) {}
+      if (!(opts && opts.fromPoll) && (manual || qlpFromResume || resumeScroll) && !renderedNow) {
+        try { scrollUp(); } catch(e) {}
+      }
       saveRecentView(restored); return true;
     } catch (e) {
       if (button) { button.disabled = false; button.textContent = '学習画面を復元'; }
@@ -4944,12 +4952,14 @@ function planFirstFieldIsDescriptive(plan) {
     if (document.hidden) { wasHidden = true; return; }
     if (!wasHidden) return;
     wasHidden = false;
-    if (!locked && hasView) scrollUp();
+    try { window.__qlpScrollOnResume = true; } catch (e) {}
     if (!locked && state.sessionId) restoreFromServer(false);
   });
   if (typeof window.addEventListener === 'function') window.addEventListener('pageshow', function(e){
-    if (e.persisted && !locked && hasView) scrollUp();
-    if (e.persisted && !locked && state.sessionId) restoreFromServer(false);
+    if (e.persisted && !locked && state.sessionId) {
+      try { window.__qlpScrollOnResume = true; } catch (e) {}
+      restoreFromServer(false);
+    }
   });
   window.addEventListener('message', function(e){
     if (e.source !== window.parent) return;
