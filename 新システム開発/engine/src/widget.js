@@ -4952,10 +4952,12 @@ function planFirstFieldIsDescriptive(plan) {
     if (document.hidden) { wasHidden = true; return; }
     if (!wasHidden) return;
     wasHidden = false;
+    if (!locked && hasView) scrollUp();
     try { window.__qlpScrollOnResume = true; } catch (e) {}
     if (!locked && state.sessionId) restoreFromServer(false);
   });
   if (typeof window.addEventListener === 'function') window.addEventListener('pageshow', function(e){
+    if (e.persisted && !locked && hasView) scrollUp();
     if (e.persisted && !locked && state.sessionId) {
       try { window.__qlpScrollOnResume = true; } catch (e) {}
       restoreFromServer(false);

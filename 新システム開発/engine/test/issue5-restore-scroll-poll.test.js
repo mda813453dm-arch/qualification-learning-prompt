@@ -188,3 +188,55 @@ describe('issue5 spinner: no undefined-variable spinner calls', () => {
     assert.ok(/notify\([^)]*,\s*true\)/.test(notify), 'the error path must pass the error flag to its notify callback');
   });
 });
+
+// Follow-up to 00038: the direct scrollUp() at the visibilitychange /
+// pageshow return points (present up to 00036) was dropped, so returning
+// from another app did not scroll up when restoreFromServer returned
+// early (keep/skip for an unanswered question, restoreIdle, fetch error).
+// These tests run the real return handlers together with the real
+// restoreFromServer in the keep path; they fail on 00038 (scrollCalls 0)
+// and pass once the direct scrollUp() lines are restored. The
+// __qlpScrollOnResume mark must keep being set as well.
+describe('issue5 resume scroll: direct scrollUp on return', () => {
+  function makeResumeCtx() {
+    const ctx = makeRestoreCtx();
+    // Unanswered multiple-choice question on screen: restoreGuardAction
+    // returns 'keep', so restoreFromServer returns before its own scroll.
+    ctx.state.question = { questionId: 'q1' };
+    ctx.state.answered = false;
+    const handlers = {};
+    ctx.document.addEventListener = (name, fn) => { handlers[name] = fn; };
+    ctx.window.addEventListener = (name, fn) => { handlers[name] = fn; };
+    const start = src.indexOf("document.addEventListener('visibilitychange'");
+    assert.ok(start >= 0, 'visibilitychange handler found');
+    const pageshowAt = src.indexOf("window.addEventListener('pageshow'", start);
+    assert.ok(pageshowAt > start, 'pageshow handler found');
+    const end = src.indexOf('\n  });', pageshowAt);
+    assert.ok(end > pageshowAt, 'pageshow handler end found');
+    run('var wasHidden = false;\n' + extract('restoreFromServer') + '\n' + src.slice(start, end + 6), ctx);
+    return { ctx, handlers };
+  }
+  async function settle() {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  }
+
+  test('visibilitychange return scrolls up with an unanswered question (keep path)', async () => {
+    const { ctx, handlers } = makeResumeCtx();
+    ctx.document.hidden = true;
+    handlers.visibilitychange();
+    assert.equal(ctx.scrollCalls, 0, 'hiding does not scroll');
+    ctx.document.hidden = false;
+    handlers.visibilitychange();
+    await settle();
+    assert.equal(ctx.scrollCalls, 1, 'returning from another app scrolls up even though restore keeps the question');
+    assert.ok(ctx.window.__qlpScrollOnResume === true, 'resume mark is still set');
+  });
+
+  test('pageshow (persisted) return scrolls up with an unanswered question (keep path)', async () => {
+    const { ctx, handlers } = makeResumeCtx();
+    handlers.pageshow({ persisted: true });
+    await settle();
+    assert.equal(ctx.scrollCalls, 1, 'bfcache return scrolls up even though restore keeps the question');
+    assert.ok(ctx.window.__qlpScrollOnResume === true, 'resume mark is still set');
+  });
+});
