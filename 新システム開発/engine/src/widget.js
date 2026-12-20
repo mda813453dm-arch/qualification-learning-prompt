@@ -638,6 +638,7 @@ a{color:inherit}
   }
   async function callTool(name, args){
     var foreground = Date.now() - lastLocalInteractionAt < 1500 && name !== 'reportUiEvent';
+  if (foreground) { try { qlpSaveButtonFocus(); } catch (e) {} }
     var labels = { submitAnswer:'解答を確認しています…', nextQuestion:'次の問題を準備しています…',
       getStudySnapshot:'最新の学習画面を確認しています…', getOfficialLibrary:'登録状況を確認しています…' };
     var busyToken = foreground ? beginBusy(labels[name] || '画面を切り替えています…') : 0;
@@ -1315,7 +1316,8 @@ function restoreGuardAction(restored, displayedQuestion) {
     // 分岐ごとの表示更新が scrollUp を呼び忘れても、描画完了後に最新位置へ移動する.
     // 採点や問題取得を再実行せず、表示位置だけを調整する。
     var thisRender = ++renderFocusTurn;
-    Promise.resolve().then(function(){ if (!locked && thisRender === renderFocusTurn) scrollUp(); });
+    
+  Promise.resolve().then(function(){ if (!locked && thisRender === renderFocusTurn) scrollUp(); });
     if (data.sessionId && state.sessionId && data.sessionId !== state.sessionId) { state.privateLicensedUpload = false; licensedConsentSessionId = null; }
     if (data.sessionId) state.sessionId = data.sessionId;
     if (data.uploadPermissionConfirmed === true) licensedConsentSessionId = state.sessionId;
@@ -5013,6 +5015,10 @@ function planFirstFieldIsDescriptive(plan) {
   // 別オリジンの枠でも IntersectionObserver の交差範囲は最上位の表示範囲で切り取られるので分かる。
   // 会話のスクロールで変わるため、細かい閾値で常に追い、操作の瞬間にも測り直す。
   var qlpVisibleTop = null, qlpActionVisibleTop = null, qlpUserActionAt = 0;
+  var QLP_BUTTON_FOCUS_KEY = 'qlp-button-focus';
+  function qlpButtonFocusStorage() { try { if (typeof window !== 'undefined' && window && window.localStorage) return window.localStorage; if (typeof localStorage !== 'undefined') return localStorage; } catch (e) {} return null; }
+  function qlpSaveButtonFocus() { try { var storage = qlpButtonFocusStorage(); if (!storage || !qlpUserActionAt || qlpActionVisibleTop === null || qlpActionVisibleTop === undefined) return false; storage.setItem(QLP_BUTTON_FOCUS_KEY, JSON.stringify({ at: qlpUserActionAt, top: qlpActionVisibleTop })); return true; } catch (e) { return false; } }
+  function qlpLoadButtonFocus() { try { var storage = qlpButtonFocusStorage(); if (!storage) return null; var raw = storage.getItem(QLP_BUTTON_FOCUS_KEY); if (!raw) return null; var parsed = JSON.parse(raw); if (!parsed || typeof parsed.top !== 'number' || typeof parsed.at !== 'number' || Date.now() - parsed.at > 60000) return null; return parsed; } catch (e) { return null; } }
   var qlpVisibleHeight = null, qlpVisibleTopInView = null;
   var QLP_VIEW_GAP = 16;
   function qlpReadVisibleTop(e0){
@@ -5058,6 +5064,7 @@ function planFirstFieldIsDescriptive(plan) {
   }
   function qlpPlaceAtView(){
     if (locked || (app.classList && app.classList.contains('is-old')) || (app.querySelector && app.querySelector('.old-screen'))) { if (app.style) app.style.paddingTop = ''; return; }
+    if (!qlpUserActionAt || Date.now() - qlpUserActionAt > 60000) { var savedFocus = qlpLoadButtonFocus(); if (savedFocus) { qlpUserActionAt = savedFocus.at; qlpActionVisibleTop = savedFocus.top; } }
     if (!qlpUserActionAt || Date.now() - qlpUserActionAt > 60000) return;
     var v = qlpActionVisibleTop;
     if (v === null || !(v >= 0)) return;
