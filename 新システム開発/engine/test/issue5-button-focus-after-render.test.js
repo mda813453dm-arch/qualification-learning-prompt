@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { widgetHtml } from '../src/widget.js';
+
+// 案A: 押した枠で測った位置を、別の新しい枠へ持ち越さない。
+// 00040 が localStorage に保存した位置を新しい枠の余白に使うと、
+// 新しい枠の先頭に大きな空白が入って内容が見える範囲の外へ押し出される。
 const SRC = widgetHtml().split('<script>')[1].split('</script>')[0];
+
 function extract(name) {
   const marker = 'function ' + name;
   const start = SRC.indexOf(marker);
@@ -15,6 +20,7 @@ function extract(name) {
   }
   throw new Error(name + ' extract failed');
 }
+
 function buildContext(savedEntry) {
   const sandbox = {};
   sandbox.window = {};
@@ -26,50 +32,74 @@ function buildContext(savedEntry) {
     'var isOld = false;',
     'var hasOldScreen = false;',
     'var QLP_VIEW_GAP = 16;',
-    "var QLP_BUTTON_FOCUS_KEY = 'qlp-button-focus';",
     'var qlpUserActionAt = 0;',
     'var qlpActionVisibleTop = null;',
-    'var app = { style: { paddingTop: "" }, dataset: {}, classList: { contains: function(n){ return n === "is-old" ? isOld : false; }, toggle: function(n, v){ __toggled = [n, v]; } }, querySelector: function(){ return hasOldScreen ? {} : null; }, getBoundingClientRect: function(){ return { top: 0 }; } };',
-    'function qlpBasePad(){ return 0; }',
+    'var app = { style: { paddingTop: "0px" },',
+    '  classList: { toggle: function(c, on) { __toggled = on; }, contains: function(c) { return false; } },',
+    '  querySelector: function(s) { return null; },',
+    '  getBoundingClientRect: function() { return { top: 0 }; } };',
     'window.scrollY = 0;',
-    'window.localStorage = { getItem: function(k){ return Object.prototype.hasOwnProperty.call(__store, k) ? __store[k] : null; }, setItem: function(k, v){ __store[k] = String(v); }, removeItem: function(k){ delete __store[k]; } };',
+    'window.localStorage = {',
+    '  getItem: function(k) { return k in __store ? __store[k] : null; },',
+    '  setItem: function(k, v) { __store[k] = String(v); },',
+    '  removeItem: function(k) { delete __store[k]; }',
+    '};',
+    'function qlpBasePad() { return 0; }',
   ].join('\n');
-  vm.runInContext(preamble, sandbox);
-  vm.runInContext(extract('qlpButtonFocusStorage'), sandbox);
-  vm.runInContext(extract('qlpSaveButtonFocus'), sandbox);
-  vm.runInContext(extract('qlpLoadButtonFocus'), sandbox);
-  vm.runInContext(extract('qlpPlaceAtView'), sandbox);
-  if (savedEntry) vm.runInContext('__store["qlp-button-focus"] = ' + JSON.stringify(JSON.stringify(savedEntry)) + ';', sandbox);
+  // 実装前 (a1c3ac5) でも同じテストが「余白が付いてしまう」形で失敗するよう、
+  // 旧い保存・読込の補助関数が残っている場合だけ取り込む。
+  const legacy = ['qlpButtonFocusStorage', 'qlpSaveButtonFocus', 'qlpLoadButtonFocus']
+    .filter((name) => SRC.includes('function ' + name))
+    .map(extract)
+    .join('\n');
+  const keyDecl = SRC.includes('QLP_BUTTON_FOCUS_KEY')
+    ? "var QLP_BUTTON_FOCUS_KEY = 'qlp-button-focus';\n"
+    : '';
+  vm.runInContext(
+    preamble + '\n' + keyDecl + legacy + '\n' + extract('qlpPlaceAtView'),
+    sandbox,
+  );
+  if (savedEntry) {
+    vm.runInContext(
+      "window.localStorage.setItem('qlp-button-focus', " +
+        JSON.stringify(JSON.stringify(savedEntry)) + ');',
+      sandbox,
+    );
+  }
   return sandbox;
 }
-test('new frame uses saved button position', () => {
-  const ctx = buildContext({ at: Date.now(), top: 500 });
-  vm.runInContext('qlpPlaceAtView();', ctx);
-  assert.equal(ctx.app.style.paddingTop, '516px');
-  assert.equal(ctx.__toggled[0], 'qlp-placed-at-view'); assert.equal(ctx.__toggled[1], true);
+
+function runPlace(sandbox, opts) {
+  const fromPoll = !!(opts && opts.fromPoll);
+  return vm.runInContext(
+    'qlpPlaceAtView(' + fromPoll + ');'
+      + '({ pad: app.style.paddingTop, toggled: __toggled, store: __store })',
+    sandbox,
+  );
+}
+
+test('操作記録を持たない新しい枠では、localStorage に保存値があっても余白が付かず先頭から表示される', () => {
+  // 別の枠で押した位置 (top=1200) が保存されていても、新しい枠へ持ち越さない。
+  const ctx = buildContext({ at: Date.now(), top: 1200 });
+  const r = runPlace(ctx);
+  assert.equal(r.pad, '0px');
+  assert.equal(r.toggled, null);
 });
-test('save stores button position in localStorage', () => {
-  const ctx = buildContext(null);
-  vm.runInContext('qlpUserActionAt = Date.now(); qlpActionVisibleTop = 500; qlpSaveButtonFocus();', ctx);
-  const saved = JSON.parse(ctx.__store['qlp-button-focus']);
-  assert.equal(saved.top, 500);
-  assert.ok(Date.now() - saved.at < 5000);
-});
-test('expired saved position is not used', () => {
-  const ctx = buildContext({ at: Date.now() - 61000, top: 500 });
-  vm.runInContext('qlpPlaceAtView();', ctx);
-  assert.equal(ctx.app.style.paddingTop, '');
-});
-test('locked or old frame does not use saved position', () => {
-  const ctx = buildContext({ at: Date.now(), top: 500 });
-  vm.runInContext('locked = true; qlpPlaceAtView();', ctx);
-  assert.equal(ctx.app.style.paddingTop, '');
-  const ctx2 = buildContext({ at: Date.now(), top: 500 });
-  vm.runInContext('isOld = true; qlpPlaceAtView();', ctx2);
-  assert.equal(ctx2.app.style.paddingTop, '');
-});
-test('poll render does not schedule scrollUp', () => {
-  assert.ok(SRC.includes('opts.fromPoll'), 'restore keeps fromPoll guard');
-  assert.ok(SRC.includes('Promise.resolve().then(function(){ if (!locked && thisRender === renderFocusTurn) scrollUp(); });'), 'render reservation string unchanged');
-  assert.ok(SRC.includes('qlpLoadButtonFocus'), 'button focus is loaded in placeAtView');
+
+test('起動時に、残っている保存値 (qlp-button-focus) が消される', () => {
+  const m = SRC.match(/try\s*\{\s*window\.localStorage\.removeItem\('qlp-button-focus'\);\s*\}\s*catch\s*\(e\)\s*\{\}/);
+  assert.ok(m, 'startup removeItem for qlp-button-focus missing');
+  // ウィジェットの初期化時 (最初の描画や callTool より前) に置かれていること。
+  assert.ok(m.index < SRC.indexOf('function callTool'), 'cleanup must run at widget startup');
+  const sandbox = {};
+  sandbox.window = {
+    localStorage: {
+      store: { 'qlp-button-focus': '{"at":1,"top":1200}', other: 'keep' },
+      removeItem(k) { delete this.store[k]; },
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(m[0], sandbox);
+  assert.equal('qlp-button-focus' in sandbox.window.localStorage.store, false);
+  assert.equal(sandbox.window.localStorage.store.other, 'keep');
 });
