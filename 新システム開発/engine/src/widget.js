@@ -2263,7 +2263,7 @@ var nums = [];
 return nums;
 }
 function descriptiveMorningExempt(){
-try {
+    try {
 if (typeof onboardProfile === 'undefined' || onboardProfile.exemption !== 'confirmed') return false;
 if (typeof onboardOv === 'undefined' || !onboardOv.exemptionExcludeFields) return false;
 return onboardOv.exemptionExcludeFields.some(function(f){ return descriptiveScopeNumber(f) === 11; });
@@ -5059,6 +5059,7 @@ function planFirstFieldIsDescriptive(plan) {
     }
     return Number(app.dataset.qlpBasePad) || 0;
   }
+  var qlpPlaceDiagActionAt = 0;
   function qlpPlaceAtView(){
     if (locked || (app.classList && app.classList.contains('is-old')) || (app.querySelector && app.querySelector('.old-screen'))) { if (app.style) app.style.paddingTop = ''; return; }
     if (!qlpUserActionAt || Date.now() - qlpUserActionAt > 60000) return;
@@ -5067,9 +5068,32 @@ function planFirstFieldIsDescriptive(plan) {
     var base = qlpBasePad();
     // 枠の先頭が見えていれば余白は不要。見えていなければ、見ていた位置の少し下に新しい内容の先頭を置く。
     var appTop = app.getBoundingClientRect().top + (window.scrollY || 0);
-    var pad = v > appTop + 1 ? Math.round(v - appTop + QLP_VIEW_GAP) : 0;
+    var pressTop = v;
+    var liveTop = (typeof qlpVisibleTop === 'number' && isFinite(qlpVisibleTop)) ? qlpVisibleTop : null;
+    var targetTop = (liveTop !== null && liveTop >= 0 && liveTop < pressTop) ? liveTop : pressTop;
+    var pad = targetTop > appTop + 1 ? Math.round(targetTop - appTop + QLP_VIEW_GAP) : 0;
     app.style.paddingTop = pad > base ? pad + 'px' : '';
     app.classList.toggle('qlp-placed-at-view', pad > base);
+    try {
+      if (typeof diag === 'function' && typeof setTimeout === 'function' && qlpUserActionAt && (typeof qlpPlaceDiagActionAt === 'undefined' || qlpPlaceDiagActionAt !== qlpUserActionAt)) {
+   qlpPlaceDiagActionAt = qlpUserActionAt;
+   (function(pt, lt, pd) {
+    setTimeout(function() {
+     try {
+      diag('place_at_view', {
+       pressTop: Math.round(pt),
+       liveTop: lt === null ? -1 : Math.round(lt),
+       nowTop: (typeof qlpVisibleTop === 'number' && isFinite(qlpVisibleTop)) ? Math.round(qlpVisibleTop) : -1,
+       pad: Math.round(pd),
+       docH: (document && document.documentElement && typeof document.documentElement.scrollHeight === 'number') ? Math.round(document.documentElement.scrollHeight) : -1,
+       winH: (window && typeof window.innerHeight === 'number') ? Math.round(window.innerHeight) : -1,
+       full: !!(window && window.openai && window.openai.displayMode === 'fullscreen')
+      });
+     } catch (e) {}
+    }, 600);
+   })(pressTop, liveTop, pad);
+  }
+ } catch (e) {}
   }
   var latestFocusTurn = 0;
   function scrollUp(noMark){

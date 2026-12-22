@@ -67,7 +67,8 @@ const source = {
   },
 };
 const sessionId = { type: 'string', description: 'startSession / importHandoff で受け取った sessionId' };
-const UI_STAGES = ['bridge_ready', 'legacy_ready', 'render_onboarding', 'render_question', 'render_other', 'android_scroll_diag', 'restore_guard_skip'];
+const UI_DIAG_STAGES = ['android_scroll_diag', 'restore_guard_skip', 'render_skipped_same_view', 'descriptive_verify_shownat_adopted', 'descriptive_verify_snapshot_moved', 'descriptive_verify_snapshot_failed', 'descriptive_verify_failed', 'descriptive_verify_mismatch', 'startup_snapshot_retry', 'place_at_view'];
+const UI_STAGES = ['bridge_ready', 'legacy_ready', 'render_onboarding', 'render_question', 'render_other', 'descriptive_open_failed', ...UI_DIAG_STAGES];
 // Android実機のスクロール診断値（集計値のみ）。識別子・学習内容は受け付けない。
 const DIAG_KEY = /^[A-Za-z][A-Za-z0-9]{0,15}$/;
 const DIAG_MAX_KEYS = 64;
@@ -124,10 +125,10 @@ export const TOOLS = [
     inputSchema: { type: 'object', required: ['stage', 'version'], additionalProperties: false, properties: { stage: { type: 'string', enum: UI_STAGES }, version: { type: 'string', enum: ACCEPTED_WIDGET_VERSIONS }, diag: { type: 'object', description: 'android_scroll_diag の集計値のみ（数値・真偽・160文字以内の文字列）' } } },
     local: (a) => {
       if (!UI_STAGES.includes(a.stage) || !ACCEPTED_WIDGET_VERSIONS.includes(a.version) || Object.keys(a).some((k) => !['stage', 'version', 'diag'].includes(k))) return null;
-      if (a.diag !== undefined && a.stage !== 'android_scroll_diag' && a.stage !== 'restore_guard_skip') return null;
+      if (a.diag !== undefined && !UI_DIAG_STAGES.includes(a.stage)) return null;
       const diag = sanitizeScrollDiag(a.diag);
       if (diag === null) return null;
-      if (diag) { console.log(JSON.stringify({ event: 'widget_scroll_diag', version: a.version, diag })); return { status: 'recorded' }; }
+      if (diag) { console.log(JSON.stringify({ event: 'widget_scroll_diag', stage: a.stage, version: a.version, diag })); return { status: 'recorded' }; }
       console.log(JSON.stringify({ event: 'widget_ui', stage: a.stage, version: a.version, ...(diag ? { diag } : {}) }));
       return { status: 'recorded' };
     },
