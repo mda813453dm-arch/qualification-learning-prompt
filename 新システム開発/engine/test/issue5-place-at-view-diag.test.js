@@ -34,7 +34,7 @@ function makePlacement() {
     qlpActionVisibleTop: 500,
     qlpVisibleTop: 200,
     qlpPlacePad: -1,
-    QLP_VIEW_GAP: 16,
+    QLP_VIEW_GAP: 16, QLP_TAP_PLACE_OFFSET: 160, qlpTapTop: null, qlpTapNatural: false, qlpTapAnswerRadio: false, qlpTapActionAt: 0,
     qlpBasePad: () => 0,
     window: { scrollY: 0, innerHeight: 800, openai: { displayMode: 'fullscreen' } },
     document: { documentElement: { scrollHeight: 3000 }, body: { scrollHeight: 3000 } },

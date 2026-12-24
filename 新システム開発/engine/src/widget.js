@@ -5016,8 +5016,10 @@ function planFirstFieldIsDescriptive(plan) {
   // 別オリジンの枠でも IntersectionObserver の交差範囲は最上位の表示範囲で切り取られるので分かる。
   // 会話のスクロールで変わるため、細かい閾値で常に追い、操作の瞬間にも測り直す。
   var qlpVisibleTop = null, qlpActionVisibleTop = null, qlpUserActionAt = 0;
+var qlpTapTop = null, qlpTapNatural = false, qlpTapAnswerRadio = false, qlpTapActionAt = 0;
   var qlpVisibleHeight = null, qlpVisibleTopInView = null;
   var QLP_VIEW_GAP = 16;
+var QLP_TAP_PLACE_OFFSET = 160;
   function qlpReadVisibleTop(e0){
     if (!e0 || !e0.intersectionRect || !(e0.intersectionRect.height > 0)) return null;
     // 枠の文書座標（枠の文書の先頭からの距離）で持つ。処理中の帯の出入りで #app がずれても使える。
@@ -5037,6 +5039,34 @@ function planFirstFieldIsDescriptive(plan) {
   function qlpOnUserAction(){
     qlpUserActionAt = Date.now();
     qlpActionVisibleTop = qlpVisibleTop;
+ // place-at-tap: record the tapped component at tap time. The header line
+ // above must not change; the event is read via arguments[0].
+ try {
+  var qlpTapEv = arguments[0];
+  if (qlpTapEv && (qlpTapEv.type === 'pointerdown' || qlpTapEv.type === 'click')) {
+   qlpTapTop = null; qlpTapNatural = false; qlpTapAnswerRadio = false;
+   var qlpTapTarget = qlpTapEv.target || null;
+   if (qlpTapTarget && typeof qlpTapTarget.getBoundingClientRect === 'function') {
+    var qlpTapRect = qlpTapTarget.getBoundingClientRect();
+    if (qlpTapRect && typeof qlpTapRect.top === 'number' && isFinite(qlpTapRect.top)) {
+     qlpTapTop = qlpTapRect.top + (window.scrollY || 0);
+     var qlpTapDocH = (document && document.documentElement && typeof document.documentElement.scrollHeight === 'number') ? document.documentElement.scrollHeight : -1;
+     var qlpTapWinH = (window && typeof window.innerHeight === 'number') ? window.innerHeight : -1;
+     qlpTapNatural = qlpTapDocH > 0 && qlpTapWinH > 0 && Math.abs(qlpTapDocH - qlpTapWinH) <= 2;
+     var qlpTapNode = qlpTapTarget;
+     while (qlpTapNode) {
+      if (qlpTapNode.tagName === 'INPUT' && qlpTapNode.type === 'radio') { qlpTapAnswerRadio = true; break; }
+      if (qlpTapNode.tagName === 'LABEL' && qlpTapNode.classList && qlpTapNode.classList.contains('opt') && qlpTapNode.querySelector && qlpTapNode.querySelector('input[type="radio"]')) { qlpTapAnswerRadio = true; break; }
+      qlpTapNode = qlpTapNode.parentNode;
+     }
+    }
+   }
+   qlpTapActionAt = qlpUserActionAt;
+  } else if (qlpTapEv && (qlpTapEv.type === 'keydown' || qlpTapEv.type === 'submit')) {
+   qlpTapTop = null; qlpTapNatural = false; qlpTapAnswerRadio = false;
+   qlpTapActionAt = qlpUserActionAt;
+  }
+ } catch (e) {}
     if (typeof IntersectionObserver !== 'function') return;
     try {
       var at = qlpUserActionAt;
@@ -5070,8 +5100,16 @@ function planFirstFieldIsDescriptive(plan) {
     var appTop = app.getBoundingClientRect().top + (window.scrollY || 0);
     var pressTop = v;
     var liveTop = (typeof qlpVisibleTop === 'number' && isFinite(qlpVisibleTop)) ? qlpVisibleTop : null;
-    var targetTop = (liveTop !== null && liveTop >= 0 && liveTop < pressTop) ? liveTop : pressTop;
-    var pad = targetTop > appTop + 1 ? Math.round(targetTop - appTop + QLP_VIEW_GAP) : 0;
+    var qlpTapPlace = qlpTapTop !== null && qlpTapActionAt === qlpUserActionAt && qlpTapNatural && !qlpTapAnswerRadio;
+ var pad;
+ if (qlpTapPlace) {
+  // place-at-tap: put the head of the new content 160px above the tapped
+  // component. Never above the top of the document (pad is clamped at 0).
+  pad = Math.max(0, Math.round(qlpTapTop - QLP_TAP_PLACE_OFFSET - appTop));
+ } else {
+  var targetTop = (liveTop !== null && liveTop >= 0 && liveTop < pressTop) ? liveTop : pressTop;
+  pad = targetTop > appTop + 1 ? Math.round(targetTop - appTop + QLP_VIEW_GAP) : 0;
+ }
     app.style.paddingTop = pad > base ? pad + 'px' : '';
     app.classList.toggle('qlp-placed-at-view', pad > base);
     try {
