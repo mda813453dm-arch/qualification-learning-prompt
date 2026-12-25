@@ -326,8 +326,8 @@ export const TOOLS = [
     appOnly: true,
     uiOnly: true,
     description: '既存の学習枠の内部更新専用。現在の保存済み表示を読取専用で取得する。新しい学習枠を生成しない。モデルからの明示的な引継ぎ画面開始はopenHandoffViewを使う。',
-    inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId, publishedExplanationOnly: { type: 'boolean', description: '現在の枠と同じセッションに保存済みのAI詳説だけを読取照合する。別セッション・引継ぎへの切替はしない。' } } },
-    api: (a) => ['GET', `/v1/sessions/${encodeURIComponent(a.sessionId)}/restore${a.publishedExplanationOnly === true ? '?publishedExplanationOnly=1' : ''}`],
+    inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId, resumeLast: { type: 'boolean', description: 'After startStudy on a handover resume, return the last screen the learner actually saw instead of the plan head.' }, publishedExplanationOnly: { type: 'boolean', description: '現在の枠と同じセッションに保存済みのAI詳説だけを読取照合する。別セッション・引継ぎへの切替はしない。' } } },
+    api: (a) => ['GET', `/v1/sessions/${encodeURIComponent(a.sessionId)}/restore${(() => { const q = []; if (a.resumeLast === true) q.push('resumeLast=1'); if (a.publishedExplanationOnly === true) q.push('publishedExplanationOnly=1'); return q.length ? '?' + q.join('&') : ''; })()}`],
   },
   {
     name: 'registerConfirmationQuestion',

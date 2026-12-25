@@ -118,3 +118,35 @@ test('qlpOnUserAction marks an answer-radio tap and a tall document', () => {
   vm.runInContext("qlpOnUserAction({ type: 'click', target: radio });", sandbox);
   assert.equal(sandbox.qlpTapNatural, false);
 });
+
+test('qlpOnUserAction treats a wide visible frame as natural for place-at-tap', () => {
+  const radio = { tagName: 'INPUT', type: 'radio', parentNode: null, getBoundingClientRect: () => ({ top: 300 }) };
+  const sandbox = {
+    qlpUserActionAt: 0, qlpActionVisibleTop: null, qlpVisibleTop: 50,
+    qlpTapTop: null, qlpTapNatural: false, qlpTapAnswerRadio: false, qlpTapActionAt: 0,
+    qlpVisibleHeight: 1300, qlpLastVisibleEntry: null, radio,
+    window: { scrollY: 0, innerHeight: 800 },
+    document: { documentElement: { scrollHeight: 4000 } },
+    Date,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(extractFunction('qlpOnUserAction'), sandbox);
+  vm.runInContext("qlpOnUserAction({ type: 'click', target: radio });", sandbox);
+  assert.equal(sandbox.qlpTapNatural, true);
+});
+
+test('qlpOnUserAction keeps a tall document non-natural when the visible frame is not wide', () => {
+  const radio = { tagName: 'INPUT', type: 'radio', parentNode: null, getBoundingClientRect: () => ({ top: 300 }) };
+  const sandbox = {
+    qlpUserActionAt: 0, qlpActionVisibleTop: null, qlpVisibleTop: 50,
+    qlpTapTop: null, qlpTapNatural: false, qlpTapAnswerRadio: false, qlpTapActionAt: 0,
+    qlpVisibleHeight: 800, qlpLastVisibleEntry: null, radio,
+    window: { scrollY: 0, innerHeight: 800 },
+    document: { documentElement: { scrollHeight: 4000 } },
+    Date,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(extractFunction('qlpOnUserAction'), sandbox);
+  vm.runInContext("qlpOnUserAction({ type: 'click', target: radio });", sandbox);
+  assert.equal(sandbox.qlpTapNatural, false);
+});

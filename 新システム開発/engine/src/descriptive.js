@@ -145,13 +145,13 @@ export function descriptiveProvidedReference(current) {
   return null;
 }
 
-const pageFolio = /^(?:[（(]\s*[）)]\s*\d{1,3}|[（(]\s*\d{1,3}\s*[）)])$/;
+const pageFolio = /^(?:[\u2015\u2014\u2013\uFF0D-]?\s*)?(?:[\uFF08(]\s*[\uFF09)]\s*[\u2015\u2014\u2013\uFF0D-]?\s*\d{1,3}|[\uFF08(]\s*\d{1,3}\s*[\uFF09)])(?:\s*[\u2015\u2014\u2013\uFF0D-])?$/;
 /** Legacy parsed sessions may still contain printed PDF page numbers. This
  * filters display text, never the source PDF or any table/figure data. */
 export function cleanDescriptivePageFolios(value) {
   if (typeof value !== 'string') return value;
   return value.split('\n').filter((line) => !pageFolio.test(line.trim()))
-    .join('\n').replace(/(?:[。．]\s*)[（(]\s*[）)]\s*\d{1,3}(?=\s*$)/, (whole) => whole.slice(0, 1));
+    .join('\n').replace(/(?:[\u3002\uFF0E]\s*)[\u2015\u2014\u2013\uFF0D-]?\s*[\uFF08(]\s*[\uFF09)]\s*[\u2015\u2014\u2013\uFF0D-]?\s*\d{1,3}(?=\s*$)/, (whole) => whole.slice(0, 1));
 }
 export function cleanDescriptiveLayout(layout) {
   if (!Array.isArray(layout)) return [];

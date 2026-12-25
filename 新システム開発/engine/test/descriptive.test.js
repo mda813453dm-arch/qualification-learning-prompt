@@ -328,3 +328,25 @@ test('記述式の複数指定は省略表記でも拒否し、小問の空白�
   assert.equal(requestedDescriptive('記述式 2025年度 午後 小 問21'),null);
   assert.equal(requestedDescriptive('記述式 2025年度 午前か午後 問21')?.sectionIssue,'conflict');
 });
+
+test('dash page folios are removed from descriptive text', () => {
+  const input = 'Question body\n\u2015\uff08 \uff09\u201529\nMore body\n\u2015(13)\nLast line\n(14)\u2015';
+  assert.equal(cleanDescriptivePageFolios(input), 'Question body\nMore body\nLast line');
+});
+
+test('symbols, blanks, formulas, bare numbers and question numbers are kept', () => {
+  const input = '\uff08\u30a2\uff09 choice\n\uff08\u3000\u3000\uff09 blank\nX\uff1d\u221229.31\n29\n\u7b2c29\u554f';
+  assert.equal(cleanDescriptivePageFolios(input), input);
+});
+
+test('dash folio is removed from text blocks but tables and figures are kept', () => {
+  const blocks = [
+    { kind: 'text', text: 'Body\n\u2015\uff08 \uff09\u201529' },
+    { kind: 'table', rows: [['29', 'table value']] },
+    { kind: 'figure', src: 'https://example.test/figure.png' },
+  ];
+  const result = cleanDescriptiveLayout(blocks);
+  assert.equal(result[0].text, 'Body');
+  assert.deepEqual(result[1], blocks[1]);
+  assert.deepEqual(result[2], blocks[2]);
+});

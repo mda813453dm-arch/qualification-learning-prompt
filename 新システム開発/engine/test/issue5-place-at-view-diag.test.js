@@ -54,7 +54,7 @@ test('qlpPlaceAtView aligns to liveTop when it is above pressTop', () => {
   assert.equal(app.style.paddingTop, '216px');
 });
 
-test('place_at_view diagnostic is sent once per operation with seven fields', () => {
+test('place_at_view diagnostic is sent once per operation with nine fields', () => {
   const { sandbox, timers, diags, place } = makePlacement();
   place();
   place();
@@ -65,7 +65,7 @@ test('place_at_view diagnostic is sent once per operation with seven fields', ()
   assert.equal(diags.length, 1);
   assert.equal(diags[0].stage, 'place_at_view');
   assert.deepEqual({ ...diags[0].detail }, {
-    pressTop: 500, liveTop: 200, nowTop: 216, pad: 216, docH: 3000, winH: 800, full: true,
+    pressTop: 500, tapTop: -1, tapNat: 0, liveTop: 200, nowTop: 216, pad: 216, docH: 3000, winH: 800, full: true,
   });
 });
 

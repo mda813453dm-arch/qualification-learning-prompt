@@ -1738,7 +1738,31 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
 }
 
 /** 学習画面が閉じられた場合の復元。採点・出題・学習時間には触れない。 */
-async function restoreStudyView(env, id, state, now) {
+// Resume-last candidates, picked by the newest shownAt in the learner state.
+// A descriptive screen carries its shownAt; an unanswered choice question is
+// the screen the learner was looking at unless it was only prefetched in the
+// background after grading; a graded choice whose AI explanation was shown is
+// the published menu, whose frame id is remapped to the current session so
+// its buttons work in the new frame.
+async function lastShownStudyView(env, id, state, now) {
+  const candidates = [];
+  const desc = state.descriptiveCurrent;
+  if (desc?.questionId && await studyStartedInThisChat(env, state.learnerId)) {
+    candidates.push({ shownAt: Number(desc.shownAt || 0), view: descriptiveView(desc, id, !!desc.revealedAt, await currentStudyDescriptiveHistory(env, state)) });
+  }
+  const published = state.publishedExplanation;
+  if (published?.questionId && published.body && published.menu?.kind === 'next' && state.lastExplanation?.grade?.questionId === published.questionId) {
+    candidates.push({ shownAt: Number(published.shownAt || state.lastExplanation?.shownAt || 0), view: { status: 'menu', menu: { ...published.menu, sessionId: id }, explanationId: published.questionId } });
+  }
+  const cur = state.current;
+  if (cur?.questionId && !cur.grade && cur.prefetched !== true) {
+    candidates.push({ shownAt: Number(cur.shownAt || 0), view: await redisplayView(env, id, state, now) });
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.shownAt - a.shownAt);
+  return candidates[0].view;
+}
+async function restoreStudyView(env, id, state, now, opts = {}) {
   const cat = Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId) ?? CATALOG[state.qualificationId];
   const fields = studyFieldOrder(state, cat);
   const studyId = state.learnerId ? await env.STORE.get(lastStudyKey(state.learnerId)) : null;
@@ -1814,7 +1838,15 @@ async function restoreStudyView(env, id, state, now) {
     return { ...identity, ...d };
   }
   // Issue #5: a plan saved and started in this chat opens its first question directly.
-  // The resume menu and the source-ready idle screen must not intercept it, even when the restored session already has progress.
+    // Resume-last (handover resume, auto mode): after startStudy, show the screen
+  // the learner actually saw last instead of the plan head. Confirmation
+  // questions, 3-in-a-row remediation and the initial diagnosis are restored
+  // above, so they keep their existing behaviour here.
+  if (opts.resumeLast) {
+    const lastShown = await lastShownStudyView(env, id, state, now);
+    if (lastShown) return { ...identity, ...lastShown, resumedLast: true, restored: true };
+  }
+// The resume menu and the source-ready idle screen must not intercept it, even when the restored session already has progress.
   // 計画開始分岐は、確認問題・初期診断（aiDiag）の復元より後ろに置く。
   // 計画開始の印は開始後しばらく真のままなので、先に置くと確認問題の途中や
   // 初期診断の途中で画面を切り替えて戻ったときに、それらを飛ばして次問を返してしまう。
@@ -1830,8 +1862,8 @@ if (!restorableGrade && await planStartedInThisChat(env, state)) {
   const cur = state.current;
   const saved = state.lastExplanation;
   // 次問の先取り中は、採点後の選択画面が現在の表示。スキップ時だけ次問を直接表示する。
-  if (cur?.questionId && !cur.grade && (!cur.prefetched || !saved?.grade || saved.grade.skipped)) {
-    return { ...identity, ...await redisplayView(env, id, state, now) };
+  if (cur?.questionId && !cur.grade && (!cur.prefetched || !saved?.grade || saved.grade.skipped) && (!opts.resumeLast || cur.prefetched !== true)) {
+    return { ...identity, ...await redisplayView(env, id, state, now), ...(opts.resumeLast ? { resumedLast: true } : {}) };
   }
   if (saved?.grade?.questionId && saved.question?.questionId === saved.grade.questionId) {
     const previous = saved.question;
@@ -1848,9 +1880,9 @@ if (!restorableGrade && await planStartedInThisChat(env, state)) {
     const next = cur?.prefetched && !cur.grade && cur.questionId !== saved.grade.questionId
       ? await redisplayView(env, id, state, now) : null;
     const fieldJump = saved.grade.skipped ? null : await fieldJumpFor(env, state, now, { gradedQuestionId: saved.grade.questionId });
-    return { ...identity, status: 'restoredGrade', question, grade: { ...saved.grade, ...(fieldJump ? { fieldJump } : {}) }, next };
+    return { ...identity, status: 'restoredGrade', question, grade: { ...saved.grade, ...(fieldJump ? { fieldJump } : {}) }, next, ...(opts.resumeLast ? { resumedLast: true } : {}) };
   }
-  if (cur?.questionId && !cur.grade) return { ...identity, ...await redisplayView(env, id, state, now) };
+  if (cur?.questionId && !cur.grade && (!opts.resumeLast || cur.prefetched !== true)) return { ...identity, ...await redisplayView(env, id, state, now), ...(opts.resumeLast ? { resumedLast: true } : {}) };
   if (cat?.overviewOnly) {
     if (state.learnerId && !(await studyStartedInThisChat(env, state.learnerId)))
       return { ...identity, status: 'needPlan', onboarding: onboardingSteps(state.qualificationId), overview: await libraryOverview(env, state.qualificationId, now) };
@@ -2481,6 +2513,7 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
     // Bootstrap can receive an old needPlan after the same study published AI details.
     // This narrowly scoped read never follows learner/latest pointers, opens a session,
     // advances an ingest job, or writes to the learner/session store.
+    const resumeLast = url.searchParams.get('resumeLast') === '1' || url.searchParams.get('resumeLast') === 'true';
     if (url.searchParams.get('publishedExplanationOnly') === '1') {
       const id = parts[2];
       const savedState = await loadSession(env, id, now);
@@ -2519,8 +2552,8 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       } catch { /* 期限切れの新セッションなら既存の学習状態を使う */ }
     }
     if (state.descriptiveCurrent && await studyStartedInThisChat(env, state.learnerId))
-      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)), restored: true });
-    return json(200, { ...await restoreStudyView(env, id, state, now), restored: true });
+      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)), restored: true, ...(resumeLast ? { resumedLast: true } : {}) });
+    return json(200, { ...await restoreStudyView(env, id, state, now, { resumeLast }), restored: true });
   }
 
   // 画面が一度も描画されずモデルが sessionId を保持できなかった場合の読取専用復旧。

@@ -1479,6 +1479,16 @@ function restoreGuardAction(restored, displayedQuestion) {
             if (!started || started.error || !started.studyId) throw new Error('RESUME_STUDY_NOT_STARTED');
             resumedStudyId = started.studyId;
             studyLid = started.learnerId || data.learnerId;
+            if (chosen.mode === 'auto') {
+              try {
+                var lastSnapshot = await callTool('getStudySnapshot', { sessionId: state.sessionId || data.sessionId, resumeLast: true });
+                if (lastSnapshot && !lastSnapshot.error && lastSnapshot.resumedLast) {
+                  currentStudyId = resumedStudyId; saveIds();
+                  render(lastSnapshot);
+                  return;
+                }
+              } catch (resumeLastError) { /* fall through to the existing auto flow */ }
+            }
             if (started.startMode === 'descriptive' && chosen.mode === 'auto') {
               currentStudyId = resumedStudyId; saveIds();
               var resumeNumbers = descriptivePlanNumbers(typeof fields !== 'undefined' ? fields : []);
@@ -5052,7 +5062,7 @@ var QLP_TAP_PLACE_OFFSET = 160;
      qlpTapTop = qlpTapRect.top + (window.scrollY || 0);
      var qlpTapDocH = (document && document.documentElement && typeof document.documentElement.scrollHeight === 'number') ? document.documentElement.scrollHeight : -1;
      var qlpTapWinH = (window && typeof window.innerHeight === 'number') ? window.innerHeight : -1;
-     qlpTapNatural = qlpTapDocH > 0 && qlpTapWinH > 0 && Math.abs(qlpTapDocH - qlpTapWinH) <= 2;
+     qlpTapNatural = (qlpTapDocH > 0 && qlpTapWinH > 0 && Math.abs(qlpTapDocH - qlpTapWinH) <= 2) || (qlpTapWinH > 0 && typeof qlpVisibleHeight === 'number' && qlpVisibleHeight > qlpTapWinH * 1.5);
      var qlpTapNode = qlpTapTarget;
      while (qlpTapNode) {
       if (qlpTapNode.tagName === 'INPUT' && qlpTapNode.type === 'radio') { qlpTapAnswerRadio = true; break; }
@@ -5115,11 +5125,13 @@ var QLP_TAP_PLACE_OFFSET = 160;
     try {
       if (typeof diag === 'function' && typeof setTimeout === 'function' && qlpUserActionAt && (typeof qlpPlaceDiagActionAt === 'undefined' || qlpPlaceDiagActionAt !== qlpUserActionAt)) {
    qlpPlaceDiagActionAt = qlpUserActionAt;
-   (function(pt, lt, pd) {
+   (function(pt, lt, pd, tapTop, tapNat) {
     setTimeout(function() {
      try {
       diag('place_at_view', {
        pressTop: Math.round(pt),
+      tapTop: tapTop,
+      tapNat: tapNat,
        liveTop: lt === null ? -1 : Math.round(lt),
        nowTop: (typeof qlpVisibleTop === 'number' && isFinite(qlpVisibleTop)) ? Math.round(qlpVisibleTop) : -1,
        pad: Math.round(pd),
@@ -5129,7 +5141,7 @@ var QLP_TAP_PLACE_OFFSET = 160;
       });
      } catch (e) {}
     }, 600);
-   })(pressTop, liveTop, pad);
+   })(pressTop, liveTop, pad, (typeof qlpTapTop === 'number' && isFinite(qlpTapTop)) ? Math.round(qlpTapTop) : -1, qlpTapNatural ? 1 : 0);
   }
  } catch (e) {}
   }
