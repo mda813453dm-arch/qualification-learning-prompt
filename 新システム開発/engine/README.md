@@ -19,6 +19,22 @@ Cloud Storage（図のPNG）を使う（方針7：2026年10月15日、Cloudflare
 
 公式資料：[UI quickstart](https://developers.openai.com/plugins/build/app-quickstart)、[UI bridge](https://developers.openai.com/plugins/build/chatgpt-ui)、[metadata](https://developers.openai.com/plugins/reference)。
 
+## Claude 用の入口と、文章だけの入口（2026-12-26、記名：Duet）
+
+同じエンジンに、入口を2つ足した。`/app`（ChatGPT）と `/mcp` の応答は変えていない。
+
+| 入口 | 使うAI | 作り | 主なファイル |
+|---|---|---|---|
+| `/claude/<鍵>` | Claude（学習画面つき） | ChatGPT用の画面に、違いだけを重ねる。画面の操作は `uiCall` 1つにまとめ、AIの道具一覧には出さない | `src/claude-host.js`・`src/widget-claude.js` |
+| `/ai/<鍵>` | 学習画面が出ないAI | サーバーが「画面の文章＋番号の選択肢」を作り、AIは番号を返すだけ | `src/text-host.js`・`src/text-view.js` |
+
+- 鍵は `hostKey(API_TOKEN, 'claude' | 'ai')`。`/app` の鍵とも主のトークンとも別で、互いに使えない。`/mcp` の鍵は主のトークンそのものなので、誰にも渡さない。
+- 接続URLは `scripts/print-host-urls.mjs` で、手元の端末にだけ出す。GitHub Actions などの記録に出さない。
+- PDFの追加には、まだ対応していない。要る資格では理由を示し、AIの確認問題と、ChatGPT版からの引継ぎを案内する。
+- `src/widget.js` の文を変えて `widget-claude.js` の置き換え先が見つからなくなると、組み立ての時点でエラーになる（`test/host-entries.test.js` で気づける）。
+- `/ai` の画面の控えは `textview/<番号>` に26時間置く。60分以上たった返事は、引継ぎと同じ手順で開き直してから扱う。
+- 試験：`test/host-entries.test.js`。本物の Claude・iPhone・Duet・Muse では未確認。
+
 ## 合格条件との対応（設計計画 82_T1 §7）
 
 | 条件 | 確かめているテスト |

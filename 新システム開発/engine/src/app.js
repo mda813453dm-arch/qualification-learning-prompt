@@ -28,6 +28,9 @@ import { descriptiveSpec, descriptiveYearSupported, requestedDescriptive, descri
   validateDescriptiveProvidedReference, descriptiveProvidedReference, hasPublishableDescriptiveExplanation,
   cleanDescriptivePageFolios, cleanDescriptiveLayout } from './descriptive.js';
 import { handleRpc } from './mcp.js';
+import { handleClaudeRpc } from './claude-host.js';
+import { UI_CALL_TOOL } from './widget-claude.js';
+import { handleTextRpc } from './text-host.js';
 import { sourceKey as storedSourceKey, withStoredSources } from './source-store.js';
 import { officialLibrary, publicLibraryView, combineWithSharedJob } from './official-library.js';
 import { findSources, newLearnerId, pages } from './pages.js';
@@ -2226,6 +2229,15 @@ async function route(request, env, url, now) {
     if (method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
     return mcp(request, env, url, now, parts[0] === 'app');
   }
+  // Claude（/claude/<鍵>）と、画面の出ないAI（/ai/<鍵>）。鍵は入口ごとに別。主のトークンは受け付けない
+  if ((parts[0] === 'claude' || parts[0] === 'ai') && parts.length <= 2) {
+    const key = hostKey(env.API_TOKEN, parts[0]);
+    const viaPath = parts.length === 2 && key && timingSafeEqual(parts[1], key);
+    const viaHeader = key && timingSafeEqual(request.headers.get('authorization') ?? '', `Bearer ${key}`);
+    if (!viaPath && !viaHeader) throw new HttpError(404, 'NOT_FOUND');
+    if (method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+    return hostMcp(request, env, url, parts[0]);
+  }
 
   const auth = (request.headers.get('authorization') ?? '').trim();
   if (!env.API_TOKEN || !timingSafeEqual(auth, `Bearer ${env.API_TOKEN}`)) throw new HttpError(401, 'UNAUTHORIZED', authHint(auth, env.API_TOKEN));
@@ -3800,6 +3812,43 @@ async function mcp(request, env, url, now, widget = false) {
   return json(200, batch ? out : out[0]);
 }
 
+/**
+ * Claude 用（kind=claude）と文章だけの汎用（kind=ai）の入口。中の処理は /app と同じ API に回す。
+ * QLP_WIDGET を付けるので、利用コード・表示の控え・復元の決まりも /app と同じになる。
+ */
+async function hostMcp(request, env, url, kind) {
+  let msg;
+  try {
+    msg = JSON.parse(await request.text());
+  } catch {
+    return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+  }
+  const callApi = async (method, path, body) => {
+    const inner = new Request(new URL(path, url), {
+      method,
+      headers: { authorization: `Bearer ${env.API_TOKEN}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const res = await handle(inner, { ...env, QLP_MCP: true, QLP_WIDGET: true });
+    return { status: res.status, body: await res.json() };
+  };
+  const batch = Array.isArray(msg);
+  const list = batch ? msg.slice(0, 20) : [msg];
+  // 診断用：方法・道具名・_meta の項目名だけ。引数・鍵・学習内容・_meta の値は残さない
+  for (const m of list) console.log(JSON.stringify({ event: 'mcp_rpc', route: kind, method: m?.method, tool: m?.params?.name === UI_CALL_TOOL ? `ui:${String(m?.params?.arguments?.name ?? '').slice(0, 40)}` : m?.params?.name,
+    ...(m?.method === 'initialize' ? { client: String(m?.params?.clientInfo?.name ?? '').slice(0, 40), ui: !!m?.params?.capabilities?.extensions?.['io.modelcontextprotocol/ui'] } : {}),
+    metaKeys: Object.keys(m?.params?._meta ?? {}).slice(0, 12).map((k) => k.slice(0, 60)) }));
+  const opts = { baseUrl: env.PUBLIC_BASE_URL ?? url.origin, store: env.STORE };
+  const handler = kind === 'claude' ? handleClaudeRpc : handleTextRpc;
+  const out = (await Promise.all(list.map((m) => handler(m, callApi, opts)))).filter(Boolean);
+  for (const r of out) {
+    if (!r?.result?.isError && !r?.error) continue;
+    console.warn(JSON.stringify({ event: 'mcp_tool_error', route: kind, code: String(r.error?.message ?? r.result?.structuredContent?.error ?? '').slice(0, 80) }));
+  }
+  if (!out.length) return new Response(null, { status: 202 });
+  return json(200, batch ? out : out[0]);
+}
+
 /** 合言葉が合わないとき、運営者が直せるように「どう違うか」だけを返す（合言葉の中身は返さない）。 */
 function authHint(auth, token) {
   if (!token) return 'server_token_not_set';
@@ -3815,6 +3864,15 @@ function authHint(auth, token) {
 const APP_KEY_VERSION = 'qlp-app-v1';
 export function appKey(token) {
   return token ? createHmac('sha256', token).update(APP_KEY_VERSION).digest('hex').slice(0, 40) : null;
+}
+
+/**
+ * Claude 用・汎用の入口の鍵。/app の鍵とも主のトークンとも別の値で、互いに読み替えられない。
+ * 版を変えれば、その入口の鍵だけを作り直せる。実行記録（GitHub Actions など）に出さないこと。
+ */
+const HOST_KEY_VERSIONS = { claude: 'qlp-claude-v1', ai: 'qlp-ai-v1' };
+export function hostKey(token, kind) {
+  return token && HOST_KEY_VERSIONS[kind] ? createHmac('sha256', token).update(HOST_KEY_VERSIONS[kind]).digest('hex').slice(0, 40) : null;
 }
 
 function timingSafeEqual(a, b) {
