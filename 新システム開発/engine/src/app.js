@@ -254,8 +254,97 @@ async function loadSession(env, id, now, validate) {
     await env.STORE.put(sesKey(id),
       JSON.stringify({ ...v, savedAt: now, lastInteractionAt: now }),
       { expirationTtl: SESSION_RECORD_TTL_S });
-  return v.state;
+  return withShown(env, v.state);
 }
+
+// 先取りした次の問を画面に出した印。セッションとは別の鍵に置くので、遅れて届いても、採点と同時に届いても、学習の記録を上書きしない。
+// 番号は先取りのたびに作り直す。古い通知や、同じ問がもう一度出たときの取り違えは、番号が合わないので効かない。
+const SHOWN_REF = /^[A-Za-z0-9_-]{16}$/;
+const shownKey = (ref) => `shown/${ref}`;
+const SHOWN_TTL_S = 180 * 24 * 60 * 60; // 間を空けて再開しても、見ていた問に戻れるように
+const newShownRef = () => randomBytes(12).toString('base64url');
+const unseen = (x) => !!x && !x.grade && !!(x.shownRef || x.prefetched);
+/** 通知を待っている問の番号 → 問題ID。いまの問、選び直す前の問（back）、次を開いた後の記述式の閲覧記録（descriptiveWaiting）。 */
+function waitingRefs(state) {
+  const refs = {};
+  for (let x of [state?.current, state?.descriptiveCurrent, ...(state?.descriptiveWaiting ?? [])])
+    for (; unseen(x); x = x.back?.current) if (x.shownRef) refs[x.shownRef] = x.questionId;
+  return refs;
+}
+async function withShown(env, state) {
+  const hits = await Promise.all(Object.entries(waitingRefs(state)).map(async ([ref, questionId]) => {
+    const mark = await env.STORE.get(shownKey(ref), 'json');
+    return mark?.questionId === questionId ? [ref, mark.at] : null;
+  }));
+  return settle(state, Object.fromEntries(hits.filter(Boolean)));
+}
+// 出した（または答えた）問から、未表示の印と、選び直す前の控え（back）を外す。
+// 時刻は「取り出した直後」。通知が届いた時刻にすると、その間に開いた記述式より後に見たことになってしまう
+function clean({ back, shownRef, fetched, asked, ...x }) { // eslint-disable-line no-unused-vars
+  return 'prefetched' in x ? { ...x, prefetched: false, presentedAt: x.presentedAt + 1 } : x;
+}
+// 再開で戻した記述式は、その前に取り出した択一の通知が後から届いても、いまの画面のまま
+const openedAfter = (desc, choice, resumedAt = 0) => (desc && Math.max(desc.shownAt, resumedAt) > choice.presentedAt ? desc : null);
+/** shown（番号 → 出た時刻）の問は画面に出た、と反映する。記述式の閲覧記録（次の年度の選び方と、引継ぎの学習内容に使う）も、ここで初めて付ける。 */
+function settle(state, shown) {
+  if (!Object.keys(shown).length) return state;
+  const link = (x) => !unseen(x) ? x : x.shownRef in shown ? { ...clean(x), seenAt: shown[x.shownRef] } : x.back ? { ...x, back: { ...x.back, current: link(x.back.current) } } : x;
+  const next = { ...state, current: link(state.current), descriptiveCurrent: link(state.descriptiveCurrent) };
+  // 択一が出たら、前の問の解説と、先に開いていた記述式は「いまの画面」ではなくなる
+  if (unseen(state.current) && !unseen(next.current)) Object.assign(next, { publishedExplanation: null, descriptiveCurrent: openedAfter(next.descriptiveCurrent, next.current, state.resumedAt) });
+  const seen = (state.descriptiveWaiting ?? []).filter((x) => x.shownRef in shown);
+  if (seen.length) Object.assign(next, { descriptiveWaiting: state.descriptiveWaiting.filter((x) => !seen.includes(x)),
+    descriptiveHistory: seen.reduce((all, x) => ({ ...all, [x.questionId]: descriptiveViewed(x, shown[x.shownRef], all[x.questionId]) }), state.descriptiveHistory ?? {}) });
+  return next;
+}
+const descriptiveViewed = (x, at, old) => ({ ...old, year: x.year, section: x.section, number: x.number, viewedAt: Math.max(at, old?.viewedAt ?? 0), viewed: true, gradingMode: 'none' });
+/** 利用者が答えた問が、取り出しただけの問に隠れているときは、その問に戻して採点する（選んであった問は次に出す）。 */
+function choiceOnScreen(state, questionId) {
+  for (let x = state.current; unseen(x) && x.questionId !== questionId && x.back; x = x.back.current)
+    if (x.back.current.questionId === questionId) return { ...state, ...x.back };
+  return state;
+}
+/** 解答を表示した記述式は、通知が無くても見ている。 */
+function descriptiveUsed(state0, now) {
+  const state = settle(state0, { [state0.descriptiveCurrent.shownRef ?? '']: now }), cur = state.descriptiveCurrent;
+  return { ...state, descriptiveHistory: { ...state.descriptiveHistory, [cur.questionId]: descriptiveViewed(cur, now, state.descriptiveHistory?.[cur.questionId]) } };
+}
+/** 利用者が操作した記述式が、取り出しただけの問に隠れているときは、その問に戻す。 */
+function descriptiveOnScreen(state, questionId, shownAt) {
+  for (let x = state.descriptiveCurrent; x; x = unseen(x) ? x.back?.current : null)
+    if (x.questionId === questionId && (shownAt == null || Number(shownAt) === Number(x.shownAt))) return x === state.descriptiveCurrent ? state : { ...state, descriptiveCurrent: x };
+  return state;
+}
+/** 選び直す前の控え。通知の遅れに備えて未表示の問も5つまで残し、古いものは飛ばす。 */
+function backTo(snap, n = 5) {
+  if (!snap?.current) return {};
+  const prior = snap.current.back;
+  return !unseen(snap.current) || !prior ? { back: snap } : n > 1 ? { back: { ...snap, current: { ...snap.current, back: undefined, ...backTo(prior, n - 1) } } } : backTo(prior, 1);
+}
+/** 再開するときの状態：取り出しただけでまだ画面に出していない問は、最後に見ていた画面まで戻す。見た画面が一つも無ければ、最初に取り出した問を出す。 */
+function lastSeen(saved, now) {
+  const { current: cur, descriptiveCurrent: desc } = saved;
+  if (!unseen(cur) && !unseen(desc)) return saved;
+  const walk = (x) => { let snap = null; while (unseen(x) && x.back) { snap = x.back; x = snap.current; } return { snap, x }; };
+  const c = walk(cur), d = walk(desc);
+  const seenChoice = !!c.x && !c.x.grade && !unseen(c.x), seenDesc = !!d.x && !unseen(d.x);
+  const nothing = !seenChoice && !seenDesc && !saved.lastExplanation?.grade && !saved.publishedLesson;
+  const state = { ...saved, ...(unseen(cur) && c.snap && (seenChoice || nothing) ? c.snap : {}) };
+  if (unseen(state.current) && state.current.asked) state.current = { ...state.current, asked: false };
+  if (seenChoice && unseen(cur)) state.publishedExplanation = null;
+  state.descriptiveCurrent = seenDesc || (nothing && !(state.current?.presentedAt < d.x?.shownAt)) ? d.x ?? null : null;
+  if (seenChoice) state.descriptiveCurrent = openedAfter(state.descriptiveCurrent, state.current);
+  if (state.current === cur && state.descriptiveCurrent === desc) return saved;
+  // 画面なし（/mcp）では見たかを確かめられないので、飛ばした問の名前を控えて伝える（新しい順）
+  const names = (x, now, label) => { const out = []; for (; unseen(x) && x.questionId !== now?.questionId; x = x.back?.current) out.push(label(x)); return out; };
+  return { ...state, resumedAt: now, unconfirmed: [...names(desc, state.descriptiveCurrent, (x) => sourceQuestionLabel(x, x.questionId) + '（記述式）'),
+    ...names(cur, state.current, (x) => sourceQuestionLabel(x.source, x.questionId))] };
+}
+const unconfirmedNotice = (env, state) => (env.QLP_WIDGET || !state.unconfirmed?.length ? {} : {
+  nextNotice: `取り出し済みの「${state.unconfirmed.join('」「')}」は、利用者が見たかを確かめられていません。すでに見ていたなら、前の画面に戻らず、同じ問を指定して開き直してください。` });
+/** 同じチャットの中では、記述式より後に選んだ択一が、出した印の前でも「いまの問」。 */
+const choseAfterDescriptive = (state) => !!state.current?.asked && !state.current.grade && state.current.presentedAt > state.descriptiveCurrent.shownAt;
+const readLearnerState = async (env, lid) => withShown(env, await env.STORE.get(learnerStateKey(lid), 'json'));
 
 async function saveSession(env, id, state, now) {
   const previous = await env.STORE.get(sesKey(id), 'json');
@@ -318,8 +407,8 @@ async function handoffQualificationFromState(env, st, cat, learnerId) {
 }
 
 /** 引継ぎIDの記録から再開するときの状態。出題したまま答えていない問は残す（再開したらその問から続ける）。 */
-function resumed(saved) {
-  const cur = saved.current;
+function resumed(saved0, now) {
+  const saved = lastSeen(saved0, now), cur = saved.current;
   return { ...saved, current: cur && !cur.grade ? cur : null };
 }
 
@@ -425,9 +514,9 @@ const HANDOFF_HINT = '引継ぎデータから引継ぎIDを読めなかった�
 
 /** 引継ぎIDで残した学習の記録から、新しいセッションを作る（無ければ null）。 */
 async function sessionFromLearner(env, lid, now, validate) {
-  const saved = await env.STORE.get(learnerStateKey(lid), 'json');
+  const saved = await readLearnerState(env, lid);
   if (!saved) return null;
-  const state = resumed(saved);
+  const state = resumed(saved, now);
   if (validate) await validate(state);
   const id = crypto.randomUUID();
   await saveSession(env, id, state, now);
@@ -674,11 +763,11 @@ export async function openDescriptive(env, id, state, now, requested, checkedSpe
     pages: pageNumbers.map(n => ({ page: n, url: `${base}/v1/pageimg/${spec.sha}/p${n}.png` })),
     // 同一ミリ秒に問を開き直しても表示世代を区別する。旧画面の登録を防ぐ。
     shownAt: Math.max(freshNow, Number(fresh.descriptiveCurrent?.shownAt || 0) + 1, Number(state.descriptiveCurrent?.shownAt || 0) + 1), revealedAt: null,
+    shownRef: newShownRef(), ...backTo({ current: fresh.descriptiveCurrent }),
   };
-  await saveSession(env, id, { ...fresh, descriptiveCurrent: current,
-    descriptiveHistory: { ...(fresh.descriptiveHistory ?? {}),
-      [spec.questionId]: { year: spec.year, section: spec.section, number: spec.number, viewedAt: freshNow,
-        viewed: true, gradingMode: 'none' } } }, freshNow);
+  // 閲覧の記録は、画面に出た通知か、解答の表示が届いてから付ける。次を開いた後に通知が届いても、見た年度が抜けないように控えておく
+  await saveSession(env, id, { ...fresh, descriptiveCurrent: current, unconfirmed: null,
+    descriptiveWaiting: [...(fresh.descriptiveWaiting ?? []).slice(-5), { questionId: spec.questionId, shownRef: current.shownRef, year: spec.year, section: spec.section, number: spec.number, shownAt: current.shownAt }] }, freshNow);
   return descriptiveView(current, id, false, await currentStudyDescriptiveHistory(env, fresh));
 }
 
@@ -1571,7 +1660,7 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
     // 「2026年度 問3の図をもう一度」のように問が書かれていればその問。無ければ、いま見ている問
     // （採点の応答に付けた次の問は、まだ見ていないことがあるので、そのときは答えたばかりの問）
     const named = /問\s*\d/.test(want) ? findWanted(state, items, want.replace(/の?図.*$/, ''), {}) : null;
-    const cur = state.current && !(state.current.prefetched && state.lastGrade) ? state.current.questionId : null;
+    const cur = state.current && !(state.current.prefetched && !state.current.fetched && state.lastGrade) ? state.current.questionId : null;
     const qid = named?.item.packet.questionId ?? cur ?? state.lastGrade?.questionId ?? state.current?.questionId ?? null;
     const item = qid ? items.find((x) => x.packet.questionId === qid) : null;
     if (item) return figureAgain(env, item);
@@ -1693,11 +1782,22 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
   const readyNotice = !pick.repeated && (state.waitedForImport || !Object.keys(state.history ?? {}).length) && !state.readyAnnounced ? importReadyNotice(job) : null;
   const fieldTarget = pick.setTarget || fieldPracticeTarget(items, pick.item.packet.fieldId,
     (x) => (pref === 'any' || x.packet.questionType === pref) && x.packet.questionType !== 'unknown' && x.packet.questionType !== 'descriptive');
-  state = pin({ ...state, directRequested: null, publishedExplanation: null }, pick.item, pick.kind, now, { setTarget: fieldTarget });
+  const held = state.current;
+  state = pin({ ...state, directRequested: null }, pick.item, pick.kind, now, { setTarget: fieldTarget });
   if (readyNotice || state.waitedForImport) state = { ...state, waitedForImport: false, readyAnnounced: true };
-  if (prefetched && !pick.repeated) state = { ...state, current: { ...state.current, prefetched: true } };
-  // nextQuestion で出した問は、利用者が見た問（採点の応答に先に付けた印を外す）
-  else if (!prefetched && state.current?.prefetched) state = { ...state, current: { ...state.current, prefetched: false } };
+  // 取り出しただけでは「見せた」にしない（未表示＝prefetched）。画面が描いた通知か、回答が届いたときに外す。
+  const desc = state.descriptiveCurrent, fresh = state.current !== held;
+  const reissue = fresh || !!openedAfter(desc, held, state.resumedAt);
+  if (prefetched && fresh) state = { ...state, current: { ...state.current, prefetched: true, shownRef: newShownRef() } };
+  else if (!prefetched && (reissue || unseen(held))) {
+    // 答えている途中の問を選び直したときは、出す前に中断しても戻れるように控える
+    const was = state0.current && !state0.current.grade ? state0.current : null;
+    state = { ...state, unconfirmed: null, current: { ...state.current, prefetched: true, fetched: true,
+      asked: !!(state.current.asked || want0 || state0.directRequested || selectedFieldId || requestedTopic || desc || (fresh && was)),
+      ...(state.resumedAt > state.current.presentedAt ? { presentedAt: now } : {}), // 再開の後で、あらためて取り出した
+      ...(reissue ? { back: undefined, ...backTo({ current: was, set: state0.set ?? null, focusField: state0.focusField ?? null, activeTopic: state0.activeTopic ?? null }),
+        shownRef: newShownRef(), presentedAt: Math.max(now, (desc?.shownAt ?? 0) + 1) } : {}) } };
+  } else if (!prefetched) state = { ...state, publishedExplanation: null, descriptiveCurrent: null }; // もう見た問をもう一度出す
   await saveSession(env, id, state, now);
   const names = (Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId) ?? CATALOG[state.qualificationId])?.fields ?? {};
   const fid = pick.item.packet.fieldId ?? null;
@@ -1727,7 +1827,7 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
   const howToShow = attach ? SHOW_WITH_FILES : screen.includes('<svg') ? SHOW_WITH_FIGURE : SHOW_TEXT;
   const fieldJump = await fieldJumpFor(env, state, now, { items, gradedQuestionId: shown.questionId });
   const question = { ...shown, figures, ...(figureUrls ? { figureUrls } : {}), display, screen, howToShow, fieldName,
-    progress: learningProgress(state, items), ...(fieldJump ? { fieldJump } : {}), ...(attach ? { figureCount: shown.figures.length } : {}) };
+    progress: learningProgress(state, items), ...(env.QLP_WIDGET && state.current.prefetched ? { shownRef: state.current.shownRef } : {}), ...(fieldJump ? { fieldJump } : {}), ...(attach ? { figureCount: shown.figures.length } : {}) };
   return {
     status: 'question', sessionId: id, repeated: !!pick.repeated, question,
     // 明示指定の問は学習計画の分野移行メニューを挟まず出す。分野変更の事実のみ通知してよい。
@@ -1752,7 +1852,7 @@ async function lastShownStudyView(env, id, state, now) {
   const candidates = [];
   const desc = state.descriptiveCurrent;
   if (desc?.questionId && await studyStartedInThisChat(env, state.learnerId)) {
-    candidates.push({ shownAt: at(desc.shownAt, desc.revealedAt, desc.explanationUpdatedAt),
+    candidates.push({ shownAt: at(desc.shownAt, desc.seenAt, desc.revealedAt, desc.explanationUpdatedAt),
       view: async () => descriptiveView(desc, id, !!desc.revealedAt, await currentStudyDescriptiveHistory(env, state)) });
   }
   const graded = state.lastExplanation?.grade;
@@ -1803,7 +1903,7 @@ async function restoreStudyView(env, id, state, now, opts = {}) {
   // 解説済みの公式問は、画面離脱後も解説全文＋次問/終了ボタンを同じ形で復元。
   const published = state.publishedExplanation;
   if (published?.questionId && state.lastExplanation?.grade?.questionId === published.questionId &&
-      published.menu?.body && published.menu.sessionId === id)
+      published.menu?.body && published.menu.sessionId === id && !state.current?.asked)
     return { ...identity, status:'menu', menu:published.menu,
       explanationQuestionId:published.questionId, restored:true };
   console.log("[issue5-log] restore-study-view", JSON.stringify({ sessionId: id, learnerId: state.learnerId, resumePending: !!state.resumePending, planFields: state.plan?.orderedFields ?? null, historyCount: Object.keys(state.history ?? {}).length, descriptiveCurrent: !!state.descriptiveCurrent, overviewOnly: !!(cat && cat.overviewOnly) }));
@@ -1877,7 +1977,7 @@ if (!restorableGrade && await planStartedInThisChat(env, state)) {
   const cur = state.current;
   const saved = state.lastExplanation;
   // 次問の先取り中は、採点後の選択画面が現在の表示。スキップ時だけ次問を直接表示する。
-  if (cur?.questionId && !cur.grade && (!cur.prefetched || !saved?.grade || saved.grade.skipped) && (!opts.resumeLast || cur.prefetched !== true)) {
+  if (cur?.questionId && !cur.grade && (cur.asked || !cur.prefetched || ((!saved?.grade || saved.grade.skipped) && !opts.resumeLast))) {
     return { ...identity, ...await redisplayView(env, id, state, now), ...(opts.resumeLast ? { resumedLast: true } : {}) };
   }
   if (saved?.grade?.questionId && saved.question?.questionId === saved.grade.questionId) {
@@ -1895,7 +1995,8 @@ if (!restorableGrade && await planStartedInThisChat(env, state)) {
     const next = cur?.prefetched && !cur.grade && cur.questionId !== saved.grade.questionId
       ? await redisplayView(env, id, state, now) : null;
     const fieldJump = saved.grade.skipped ? null : await fieldJumpFor(env, state, now, { gradedQuestionId: saved.grade.questionId });
-    return { ...identity, status: 'restoredGrade', question, grade: { ...saved.grade, ...(fieldJump ? { fieldJump } : {}) }, next, ...(opts.resumeLast ? { resumedLast: true } : {}) };
+    return { ...identity, status: 'restoredGrade', question, grade: { ...saved.grade, ...(fieldJump ? { fieldJump } : {}) }, next,
+      ...(next && !env.QLP_WIDGET ? { nextNotice: '次の問（next）は用意済みですが、利用者が見たかは確かめられていません。すでに見ていたなら、採点に戻らず next をそのまま出してください。' } : {}), ...(opts.resumeLast ? { resumedLast: true } : {}) };
   }
   if (cur?.questionId && !cur.grade && (!opts.resumeLast || cur.prefetched !== true)) return { ...identity, ...await redisplayView(env, id, state, now), ...(opts.resumeLast ? { resumedLast: true } : {}) };
   if (cat?.overviewOnly) {
@@ -1963,7 +2064,7 @@ async function redisplayView(env, id, state, now) {
   const fieldJump = await fieldJumpFor(env, state, now, { items, gradedQuestionId: shown.questionId });
   return {
     status: 'question', sessionId: id, repeated: true, redisplayed: true,
-    question: { ...shown, ...(figureUrls ? { figureUrls } : {}), display, fieldName, progress: learningProgress(state, items),
+    question: { ...shown, ...(figureUrls ? { figureUrls } : {}), display, fieldName, progress: learningProgress(state, items), ...(env.QLP_WIDGET && cur.prefetched ? { shownRef: cur.shownRef } : {}),
       ...(fieldJump ? { fieldJump } : {}) },
   };
 }
@@ -2216,7 +2317,7 @@ async function route(request, env, url, now) {
         const view = await nextView(env, restored.id, restored.state, now, {});
         return json(201, { ...view, sessionId: restored.id, learnerId });
       }
-      return json(201, { ...resumeReadyView(restored.id, restored.state),
+      return json(201, { ...resumeReadyView(restored.id, restored.state), ...unconfirmedNotice(env, restored.state),
         job: overviewOnly ? null : jobView(await progress(env, sessionJobId(restored.state), now)),
         ...(env.QLP_WIDGET ? {} : { ...PLAN_UI, ...{ resumeMenu: RESUME_MENU, howToShow: RESUME_HOW } }),
       });
@@ -2339,9 +2440,9 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
       const { id, state } = await resolveSession(env, parts[2], now, async (candidate) => {
         await gateUse(env, candidate.learnerId, now);
       }, { liveOnly: true });
-      const cur = state.descriptiveCurrent;
       const expected = url.searchParams.get('questionId');
       const shownAt = url.searchParams.get('shownAt');
+      const cur = descriptiveOnScreen(state, expected, shownAt).descriptiveCurrent;
       if (!cur || !expected || cur.questionId !== expected || !shownAt?.trim() ||
           !Number.isFinite(Number(shownAt)) || Number(shownAt) !== Number(cur.shownAt))
         throw new HttpError(409, 'DESCRIPTIVE_ACTIONS_STALE');
@@ -2352,26 +2453,25 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
     const { id, state } = await resolveSession(env, parts[2], now);
     await gateUse(env, state.learnerId, now);
     if (method === 'POST' && parts[4] === 'reveal' && parts.length === 5) {
-      const cur = state.descriptiveCurrent;
-      if (!cur) throw new HttpError(409, 'DESCRIPTIVE_NOT_OPEN');
+      if (!state.descriptiveCurrent) throw new HttpError(409, 'DESCRIPTIVE_NOT_OPEN');
       const payload = await body(request).catch(() => ({}));
+      const opened = descriptiveUsed(descriptiveOnScreen(state, payload?.questionId), now), cur = opened.descriptiveCurrent;
       if (payload?.questionId && payload.questionId !== cur.questionId)
         throw new HttpError(409, 'DESCRIPTIVE_ACTIONS_STALE');
       const updated = { ...cur, revealedAt: cur.revealedAt ?? now };
       const key = cur.questionId;
-      const oldHistory = state.descriptiveHistory?.[key] ?? {};
-      await saveSession(env, id, { ...state, descriptiveCurrent: updated,
-        descriptiveHistory: { ...(state.descriptiveHistory ?? {}),
-          [key]: { ...oldHistory, revealedAt: updated.revealedAt, gradingMode: 'none' } } }, now);
-      return json(200, descriptiveView(updated, id, true, await currentStudyDescriptiveHistory(env, state)));
+      const next = { ...opened, descriptiveCurrent: updated, descriptiveHistory: { ...opened.descriptiveHistory,
+        [key]: { ...opened.descriptiveHistory[key], revealedAt: updated.revealedAt } } };
+      await saveSession(env, id, next, now);
+      return json(200, descriptiveView(updated, id, true, await currentStudyDescriptiveHistory(env, next)));
     }
     // AI解説と操作ボタンを同一ウィジェットに描画する。解説を別のチャット本文に
     // 出すと、その「後」にツールを呼べず、ボタンだけが取り残されるため。
     // GET は旧ウィジェットの救済経路として残し、POST だけが解説本文を受け取る。
     if ((method === 'GET' || method === 'POST') && parts[4] === 'actions' && parts.length === 5) {
-      const cur = state.descriptiveCurrent;
       const args = method === 'POST' ? (await body(request).catch(() => ({}))) : {};
       const expected = method === 'POST' ? args.questionId : url.searchParams.get('questionId');
+      const onScreen = descriptiveOnScreen(state, expected, args.shownAt), cur = onScreen.descriptiveCurrent;
       if (!cur || !expected || expected !== cur.questionId ||
           (method === 'POST' && args.shownAt != null &&
             (!Number.isFinite(Number(args.shownAt)) || Number(args.shownAt) !== Number(cur.shownAt))) ||
@@ -2393,8 +2493,9 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
           `提供された解答案と問${referenceCheck.number ?? '?'}の数値が一致しません。原本・方向角・丸めを再検証してください。`);
         // 画面の「解答表示」通知が失われても、同一の現行問題に完成した解説を
         // 登録できる。別問・古い表示時刻は上で拒否する。採点しない。
-        await saveSession(env, id, { ...state, descriptiveCurrent: {
-          ...cur, revealedAt: cur.revealedAt ?? now,
+        const opened = descriptiveUsed(onScreen, now);
+        await saveSession(env, id, { ...opened, descriptiveCurrent: {
+          ...opened.descriptiveCurrent, revealedAt: cur.revealedAt ?? now,
           explanationMarkdown, answerSummary, explanationUpdatedAt: now,
         } }, now);
       }
@@ -2454,6 +2555,16 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
     }
   }
 
+  // 画面専用：先取りした問を出したことだけを控える。次の問は取得せず、学習の記録も操作時刻も書き換えない。
+  if (env.QLP_WIDGET && method === 'POST' && parts[0] === 'v1' && parts[1] === 'shown' && parts.length === 3) {
+    const ref = (await body(request))?.shownRef;
+    if (typeof ref !== 'string' || !SHOWN_REF.test(ref)) throw new HttpError(400, 'SHOWN_REF_INVALID');
+    const questionId = waitingRefs(await loadSession(env, parts[2], now))[ref];
+    if (!questionId) return json(200, { status: 'shownIgnored' });
+    await env.STORE.put(shownKey(ref), JSON.stringify({ questionId, at: now }), { expirationTtl: SHOWN_TTL_S });
+    return json(200, { status: 'shownRecorded' });
+  }
+
   if (method === 'POST' && parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'next' && parts.length === 4) {
     const b = await body(request).catch(() => ({}));
     // 誤指定は、既存セッションのタイマー更新・引継ぎの復元・新規作成より前に検証する。
@@ -2511,12 +2622,14 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
     if (descWanted) return json(200, await openDescriptive(env, id, state, now, descWanted));
     if (want?.includes('択一式に戻る') && state.descriptiveCurrent) {
       // This is an explicit user choice, not a silent fallback from descriptive.
-      const updated = updatePlan({ ...state, descriptiveCurrent: null },
+      const updated = updatePlan(state,
         { questionPreference: 'any', questionPreferenceScope: 'new', extra: { startMode: 'standard' } }, { now });
       await saveSession(env, id, updated, now);
-      return json(200, await nextView(env, id, updated, now, { want: null }));
+      const view = await nextView(env, id, updated, now, { want: null });
+      if (view.status !== 'question' || view.redisplayed) await saveSession(env, id, { ...await loadSession(env, id, now), descriptiveCurrent: null }, now);
+      return json(200, view);
     }
-    if (state.descriptiveCurrent && !want) return json(200, descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)));
+    if (state.descriptiveCurrent && !want && !selectedFieldId && !requestedTopic && !choseAfterDescriptive(state)) return json(200, descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)));
     // 「おまかせ」へ明示変更した場合は、未回答問の読取再表示になっても
     // 旧論点への固定を解除する。未回答問・採点履歴そのものには手を付けない。
     const nextState = clearTopic ? { ...state, activeTopic: null } : state;
@@ -2566,15 +2679,20 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
         }
       } catch { /* 期限切れの新セッションなら既存の学習状態を使う */ }
     }
+    if (resumeLast) { // 戻した画面でそのまま答え、解答を表示できるように、戻した状態を保存して揃える
+      const seen = lastSeen(state, now);
+      if (seen !== state) await saveSession(env, id, state = seen, now);
+    }
+    const notice = resumeLast ? unconfirmedNotice(env, state) : {};
     // A handover resume compares every screen by time first; an older descriptive question must not win by default.
     if (resumeLast && !state.remediation?.required && !state.confirmation && state.aiDiag?.status !== 'running' &&
         await studyStartedInThisChat(env, state.learnerId)) {
       const lastShown = await lastShownStudyView(env, id, state, now);
-      if (lastShown) return json(200, { sessionId: id, learnerId: state.learnerId, studyId: await env.STORE.get(lastStudyKey(state.learnerId)), ...lastShown, restored: true, resumedLast: true });
+      if (lastShown) return json(200, { sessionId: id, learnerId: state.learnerId, studyId: await env.STORE.get(lastStudyKey(state.learnerId)), ...lastShown, ...notice, restored: true, resumedLast: true });
     }
-    if (!resumeLast && state.descriptiveCurrent && await studyStartedInThisChat(env, state.learnerId))
+    if (!resumeLast && state.descriptiveCurrent && !choseAfterDescriptive(state) && await studyStartedInThisChat(env, state.learnerId))
       return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)), restored: true });
-    return json(200, { ...await restoreStudyView(env, id, state, now, { resumeLast }), restored: true });
+    return json(200, { ...await restoreStudyView(env, id, state, now, { resumeLast }), ...notice, restored: true });
   }
 
   // 画面が一度も描画されずモデルが sessionId を保持できなかった場合の読取専用復旧。
@@ -2984,7 +3102,9 @@ if (confirmationRef && confirmationRef !== existingCheck?.confirmationRef) await
 
   if (method === 'POST' && parts[0] === 'v1' && parts[1] === 'sessions' && parts[3] === 'answer' && parts.length === 4) {
     const b = await body(request);
-    const { id, state } = await resolveSession(env, parts[2], now);
+    const { id, state: latest } = await resolveSession(env, parts[2], now);
+    const state = choiceOnScreen(latest, b.questionId);
+    const chosen = state !== latest && latest.current.asked ? sourceQuestionLabel(latest.current.source, latest.current.questionId) : null;
     const acc = await gateUse(env, state.learnerId, now, { answering: true });
     // 採点は出題時に控えた正答だけで行う（公式PDF・保存データは読み直さない）
     const schedule = state.plan?.reviewIntervalsMinutes;
@@ -2995,6 +3115,7 @@ if (confirmationRef && confirmationRef !== existingCheck?.confirmationRef) await
       : { intervalsMinutes: schedule }) : {};
     const r = grade(state, { questionId: b.questionId, value: b.value, confidence: b.confidence },
       { today: jstToday(now), now, ...policy });
+    if (r.ok && !r.grade.alreadyGraded) r.state = { ...r.state, current: clean(r.state.current), publishedExplanation: null, descriptiveCurrent: null, unconfirmed: null }; // 答えた問は、通知が無くても見ている
     if (!r.ok) {
       // 原因を後から確かめられるよう、送られた番号と出題中の番号だけを残す（回答の中身は残さない）
       console.warn(JSON.stringify({ event: 'answer_rejected', reason: r.reason, given: String(b.questionId ?? '').slice(0, 80), current: state.current?.questionId ?? null }));
@@ -3019,7 +3140,7 @@ if (confirmationRef && confirmationRef !== existingCheck?.confirmationRef) await
     }
     // 次の問題も同じ応答で返す（AIアプリの「許可」の確認が、採点と出題で2回出るのを1回にするため）。
     // 表示は利用者が次へ進むときでよい（出題済みの問は、nextQuestion を呼んでも同じ問が返る）
-    const next = await nextView(env, id, gradedState, now, { prefetched: true });
+    const next = await nextView(env, id, gradedState, now, { prefetched: true, want: chosen });
     // 次の問題の図のファイルも、この応答で付ける（利用者が次へ進んだときに、ChatGPTが添付として表示する）
     const { openaiFileResponse, ...nextBody } = next;
     // 採点後の「問題分野を選択」：先取りした次問と同じ問題一覧から作る（読取のみ）。
@@ -3050,7 +3171,7 @@ if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'explanation-ref' && p
     if (!savedRef?.sessionId || !savedRef?.questionId) throw new HttpError(404, 'EXPLANATION_REF_EXPIRED');
     // 既存の同一性検証済み経路へ委譲。別問になった場合は409で拒否。
     const target = new URL(`/v1/sessions/${encodeURIComponent(savedRef.sessionId)}/explanation`, url);
-    target.searchParams.set('questionId', savedRef.questionId);
+    target.searchParams.set('questionId', savedRef.questionId); target.searchParams.set('viaRef', '1');
     return handle(new Request(target, { method: 'GET', headers: request.headers }), env);
   }
 
@@ -3071,14 +3192,14 @@ if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'explanation-ref' && p
     const { id, state } = await resolveSession(env, storedRef.sessionId, now);
     const saved = state.lastExplanation;
     const grade = saved?.grade ?? state.lastGrade;
+    const looking = lastSeen(state, now).current; // 取り出しただけの問や、採点の画面で解説を頼む前に見た問は、妨げない
     if (!grade?.questionId || grade.questionId !== storedRef.questionId || grade.skipped ||
         saved && saved.questionId !== grade.questionId ||
-        (state.current?.questionId && state.current.questionId !== grade.questionId &&
-          !state.current.prefetched && !state.current.grade))
+        (looking?.questionId && looking.questionId !== grade.questionId && !unseen(looking) && !looking.grade && !(storedRef.at > looking.seenAt)))
       throw new HttpError(409, 'EXPLANATION_BINDING_MISMATCH');
     // GETの検証済み照合機構と同じ条件を使い、必ず採点時に保存された公式正答と照合する。
     const proofUrl = new URL(`/v1/sessions/${encodeURIComponent(id)}/explanation`, url);
-    proofUrl.searchParams.set('questionId', storedRef.questionId);
+    proofUrl.searchParams.set('questionId', storedRef.questionId); proofUrl.searchParams.set('viaRef', '1');
     const proof = await handle(new Request(proofUrl, { method:'GET', headers:request.headers }), env);
     if (!proof.ok) throw new HttpError(409, 'EXPLANATION_SOURCE_MISMATCH');
     const ctx = await proof.json();
@@ -3141,7 +3262,8 @@ if (method === 'GET' && parts[0] === 'v1' && parts[1] === 'explanation-ref' && p
     // 同じ採点済み問題の再表示では同じ参照番号にする（応答本文の同一性も保持）。
     const explanationRef = 'E-' + createHmac('sha256', String(env.API_TOKEN || 'test-only'))
       .update(id + ':' + grade.questionId).digest('base64url').slice(0, 16);
-    await env.STORE.put(`eref/${explanationRef}`, JSON.stringify({ sessionId: id, questionId: grade.questionId }), { expirationTtl: 3600 });
+    const askedAt = url.searchParams.get('viaRef') ? (await env.STORE.get(`eref/${explanationRef}`, 'json'))?.at : now; // 利用者が解説を頼んだ時刻
+    await env.STORE.put(`eref/${explanationRef}`, JSON.stringify({ sessionId: id, questionId: grade.questionId, at: askedAt }), { expirationTtl: 3600 });
     const fieldJump = await fieldJumpFor(env, state, now, { gradedQuestionId: grade.questionId });
     return json(200, { status: 'explanationContext', explanationRef, sessionId: id, studyId, learnerId: state.learnerId, nextChoice,
       ...(fieldJump ? { fieldJump } : {}),
@@ -3201,7 +3323,7 @@ if (method === 'POST' && url.pathname === '/v1/study/start') {
       if (active?.learnerId !== given || active?.qualificationId !== qualificationId)
         throw new HttpError(409, 'STUDY_SESSION_MISMATCH');
       const profile = await env.STORE.get(learnerProfileKey(given), 'json');
-      const savedState = await env.STORE.get(learnerStateKey(given), 'json');
+      const savedState = await readLearnerState(env, given);
       const t = jst(priorStudy.startedAt);
       const total = (await env.STORE.get(timeKey(given), 'json'))?.minutes ?? 0;
       const names = Object.values(CATALOG).find((c) => c.qualificationId === qualificationId)?.fields ?? {};
@@ -3273,7 +3395,7 @@ if (method === 'POST' && url.pathname === '/v1/study/start') {
     }
     const total = (await env.STORE.get(timeKey(learnerId), 'json'))?.minutes ?? 0;
     // 前回答えていない問があれば、その問から続けるかを利用者に選んでもらう（勝手には出さない）
-    const savedState = given ? await env.STORE.get(learnerStateKey(learnerId), 'json') : null;
+    const savedState = given ? await readLearnerState(env, learnerId) : null;
     const pendingQuestion = pendingLabel(savedState);
     // 学習段階：今回答えた段階（stage）があれば残す。無ければ前回までに残した段階を使う
     const stageNow = stageNumber(b.stage);
@@ -3559,24 +3681,24 @@ if (method === 'POST' && url.pathname === '/v1/study/start') {
       // AIは引継ぎデータを要約したり、IDだけを渡したり、太字や記号で囲んだりするので、それらしい文字列を順に確かめる
       let saved = null;
       for (const lid of learnerIdCandidates(b.learnerId, b.handoff)) {
-        saved = await env.STORE.get(learnerStateKey(lid), 'json');
+        saved = await readLearnerState(env, lid);
         if (saved) break;
       }
       if (!saved) {
         console.warn(JSON.stringify({ event: 'handoff_import_failed', candidates: learnerIdCandidates(b.learnerId, b.handoff).length, length: String(b.handoff ?? '').length }));
         throw new HttpError(400, 'HANDOFF_INVALID', HANDOFF_HINT);
       }
-      state = resumed(saved);
+      state = resumed(saved, now);
     }
     const currentChat = await readChatStudy(env, hostChatKey(request));
     ensureNoActiveStudy(currentChat, state.qualificationId);
     // 既存の学習者IDがあれば、JSON引継ぎでも保存済みの未回答問題や学習設定を優先して復元する。
     const importedLid = validLearnerId(state.learnerId);
     if (importedLid) {
-      const stored = await env.STORE.get(learnerStateKey(importedLid), 'json');
+      const stored = await readLearnerState(env, importedLid);
       if (stored?.qualificationId === state.qualificationId &&
           Object.keys(stored.history ?? {}).length >= Object.keys(state.history ?? {}).length) {
-        state = resumed(stored);
+        state = resumed(stored, now);
       }
     } else {
       // 古い引継ぎJSONにIDが無い場合も、新しいIDで今後の履歴と学習時間を一体で保存する。
@@ -3600,7 +3722,7 @@ if (method === 'POST' && url.pathname === '/v1/study/start') {
       await env.STORE.put(studyOpenKey(state.learnerId), String(now), { expirationTtl: STUDY_TTL_S });
     }
     return json(201, {
-      ...resumeReadyView(id, state),
+      ...resumeReadyView(id, state), ...unconfirmedNotice(env, state),
       howToProceed: '引継ぎ履歴を復元しました。このimportHandoff応答に操作可能な学習画面と「学習を再開する」ボタンを付けました。利用者が画面そのものを見られないと明示したときだけopenHandoffView({sessionId:この応答のsessionId})を1回呼び、画面を再表示してください。初回の試験概要・免除・学習状況・計画へ戻らず、利用者の再開操作を待ちます。',
       withheld: state.withheld.map((w) => ({ ...w, message: WITHHELD_MESSAGES[w.reason] })),
       job: jobView(job),

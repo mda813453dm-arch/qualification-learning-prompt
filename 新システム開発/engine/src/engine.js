@@ -206,7 +206,7 @@ export function pickNext(state, items, { today, now=null, job }) {
   const due = selectDueReviews({ today, now, items: Object.values(state.review),
     sessionStart: initialReview, practiceSinceReview: pace.sinceReview, candidateLimit: 5 });
   // 採点の応答に付けて先に控えた問（まだ利用者に見せていない）は、期限の来た復習があれば出し直す
-  const unseenPrefetch = state.current?.prefetched && (due.items ?? []).some((r) => byUnit.has(r.unitId));
+  const unseenPrefetch = state.current?.prefetched && !state.current.fetched && (due.items ?? []).some((r) => byUnit.has(r.unitId));
   if (state.current && !state.current.grade && !unseenPrefetch) {
     const same = items.find((x) => x.packet.questionId === state.current.questionId);
     if (same) return { status: 'question', item: same, kind: state.current.kind, repeated: true };
@@ -576,7 +576,12 @@ function sourceOf(p) {
  */
 function sameQuestion(given, current) {
   if (typeof given !== 'string' || !given.trim()) return false;
-  const [, year, , number] = current.split(':');
+  const [, year, section, number] = current.split(':');
+  // 午前と午後など、区分だけが違う同じ番号の問に採点しない
+  const id = given.trim().split(':');
+  if (id.length === 4) return id[1] === year && id[2] === section && Number(id[3]) === Number(number);
+  const part = /午前|午後/.exec(given)?.[0];
+  if (part && /午前|午後/.test(section) && !section.includes(part)) return false;
   const nums = given.normalize('NFKC').match(/\d+/g) ?? [];
   if (!nums.length || nums.at(-1) !== String(Number(number))) return false;
   const years = nums.slice(0, -1).filter((n) => n.length === 4 && !/^0/.test(n));

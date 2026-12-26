@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MemoryStore } from '../src/store.js';
-import { handle } from '../src/app.js';
+import { appKey, handle } from '../src/app.js';
 import { SRC, T0, assetsB64, fakeParser, fakeWeb, pdf } from './helpers.js';
 
 const TOKEN = 'resume-flow-token';
@@ -47,6 +47,10 @@ async function run(steps){
     if(st==='explain'){ await env.STORE.put('eref/E-AAAAAAAAAAAAAAAA',J({sessionId:s.sessionId,questionId:q.questionId}));
       const r=await call(env,'POST','/v1/explanation-ref/E-AAAAAAAAAAAAAAAA/publish',{body:'解説の本文です。'.repeat(40)}); assert.equal(r.status,200,J(r.body).slice(0,300)); }
   }
+  // 画面が最後の問を描いた通知
+  const ref=(await env.STORE.get('ses/'+s.sessionId,'json')).state.current?.shownRef;
+  if(ref && ['next','back','direct'].includes(steps.at(-1))) await handle(new Request(`https://engine.example/app/${appKey(TOKEN)}`,{method:'POST',headers:{'content-type':'application/json'},
+    body:J({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'nextQuestion',arguments:{sessionId:s.sessionId,question:'shown:'+ref}}})}),env);
   const st0=(await env.STORE.get('ses/'+s.sessionId,'json')).state;
   const handoff=(await call(env,'GET',`/v1/sessions/${s.sessionId}/handoff`)).body.handoff;
   const imp=(await call(env,'POST','/v1/handoff/import',{handoff},'chat-B')).body;

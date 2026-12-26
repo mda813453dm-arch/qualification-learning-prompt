@@ -543,6 +543,7 @@ test('画面の非表示文脈がなくても、既知のsessionIdだけで解�
   assert.equal(badPayload.structuredContent.error,'EXPLANATION_INTERNAL_DATA_REJECTED');
   const advanced=(await rpc(env,'tools/call',{name:'nextQuestion',arguments:{sessionId}})).body.result;
   assert.equal(advanced.structuredContent.status,'question');
+  await drawn(env, sessionId);
   const afterNext=(await rpc(env,'tools/call',{name:'restoreStudyView',arguments:{sessionId}},{path:'/app'})).body.result;
   assert.notEqual(afterNext._meta.qlp.status,'menu','次問で古い解説・操作ボタンを消す');
   const oldRef=(await rpc(env,'tools/call',{name:'showMenu',arguments:{
@@ -600,6 +601,12 @@ test('分野50%の区切りだけ分野移行の選択を出し、空の総復�
     [3, 2, 2, 1]);
 });
 
+/** 画面がその問を描いたときに送る通知（取り出しただけでは「見せた」にならない）。 */
+async function drawn(env, sessionId) {
+  const { shownRef } = JSON.parse(await env.STORE.get(`ses/${sessionId}`)).state.current;
+  const r = (await rpc(env, 'tools/call', { name: 'nextQuestion', arguments: { sessionId, question: 'shown:' + shownRef } }, { path: '/app' })).body.result;
+  assert.equal(r.structuredContent.status, 'shownRecorded');
+}
 test('画面復帰：未回答・採点後・スキップ後・AI確認問題を保存済みの位置に読取専用で復元', async () => {
   const env = makeEnv({ answers: [3, 1, 4], fieldIds: ['s1', 's1', 's1'], figureOn: [1] });
   const { sessionId } = (await call(env, 'startSession', { qualificationId: SRC.qualificationId, sources: [SRC] })).structuredContent;
@@ -627,6 +634,8 @@ test('画面復帰：未回答・採点後・スキップ後・AI確認問題を
 
   const next = (await call(env, 'nextQuestion', { sessionId })).structuredContent.question;
   assert.equal(next.questionId, answered.next.question.questionId);
+  assert.equal((await restore()).structuredContent.status, 'restoredGrade', '取り出しただけなら採点の画面のまま');
+  await drawn(env, sessionId);
   const nextSaved = await env.STORE.get(`ses/${sessionId}`);
   const current = await restore();
   assert.equal(current.structuredContent.status, 'question');
@@ -1898,7 +1907,8 @@ test('3連続誤答の復元でも既に表示した未回答の公式問題を�
   const path = 'ses/' + sid;
   const serialized = JSON.parse(await env.STORE.get(path));
   const question = serialized.state.current;
-  assert.ok(question && !question.grade && !question.prefetched);
+  assert.ok(question && !question.grade);
+  await drawn(env, sid);
   // 旧画面が次問を表示した直後、前の誤答補強フラグが残った競合状態を再現する。
   serialized.state.remediation = { required:true, fieldId:question.fieldId, triggerQuestionId:'previous-graded-official' };
   serialized.state.wrongStreak = { fieldId:question.fieldId, count:3 };

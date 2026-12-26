@@ -871,7 +871,7 @@ export function forModel(body) {
   }
   const slim = (v) => {
     if (!v?.question) return v;
-    const { display, screen, figures, figureUrls, howToShow, ...q } = v.question; // eslint-disable-line no-unused-vars
+    const { display, screen, figures, figureUrls, howToShow, shownRef, ...q } = v.question; // eslint-disable-line no-unused-vars
     return { ...v, question: { ...q, figureCount: (figureUrls ?? figures ?? []).length, howToShow: WIDGET_HOW } };
   };
   const out = slim(body);
@@ -1097,6 +1097,14 @@ export async function handleRpc(msg, callApi, { widget = false, baseUrl = '' } =
         }
       }
       if (tool.appOnly && !widget) return fail(id, -32602, `Unknown tool: ${params.name}`);
+      // 「shown:番号」は画面専用（出した問の控え）。引数を増やすと、ChatGPT側の古いツール一覧で落とされるおそれがあるため question を使う。
+      // 画面以外からの指定や、ほかの指定との併用は、何も変えずに断る。
+      if (tool.name === 'nextQuestion' && String(args.question).startsWith('shown:')) {
+        const alone = widget && Object.keys(args).every((k) => k === 'sessionId' || k === 'question');
+        const { status, body } = alone ? await callApi('POST', `/v1/shown/${encodeURIComponent(args.sessionId)}`, { shownRef: String(args.question).slice(6) })
+          : { status: 400, body: { error: 'SHOWN_REF_INVALID' } };
+        return ok(id, { isError: status >= 400, content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body });
+      }
       // 既存のモデル公開ツールからも一時照合番号を利用できるようにする。
       // 新規ツールがChatGPTの登録済み一覧にまだ反映されない場合の読取専用経路。
       if (tool.name === 'nextQuestion' && /^E-[A-Za-z0-9_-]{16}$/.test(String(args.sessionId || ''))) {
@@ -1237,10 +1245,13 @@ const [m, path, body] = tool.api(args);
           structuredContent: view,
           ...(widget ? { _meta: { qlp: { ...res.body, at: Date.now() } } } : {}) });
       }
+      // 出した問の番号は画面（_meta）だけに渡し、AIが読む2つの欄からは除く
+      const text = JSON.stringify(res.body, (k, v) => (k === 'shownRef' ? undefined : v));
       return ok(id, {
         isError: res.status >= 400,
-        content: [{ type: 'text', text: JSON.stringify(res.body) }],
-        structuredContent: res.body,
+        content: [{ type: 'text', text }],
+        structuredContent: JSON.parse(text),
+        ...(widget && text !== JSON.stringify(res.body) ? { _meta: { qlp: res.body } } : {}),
       });
     }
     default:

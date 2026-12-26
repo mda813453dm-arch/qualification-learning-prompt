@@ -60,9 +60,9 @@ test('a stale descriptive item does not redraw the screen, so the shown figure b
   const calls = [];
   let publishResult = true;
   const showSrc = sliceFunction('showDescriptiveQuestion');
-  const make = new Function('app', 'document', 'state', 'descriptiveScreen', 'esc', 'safeUrl', 'descriptiveBlockHtml', 'descriptiveMenuButtons', 'endBar', 'scrollUp', 'publishDescriptive', 'bindFigures', 'bindEnd', 'bindDescriptiveNavigation', 'openFigureViewer', 'waitForPublishedDescriptive', 'showDescriptiveRevision', 'showDescriptivePending', showSrc + '\n; return showDescriptiveQuestion;');
+  const make = new Function('markShown', 'app', 'document', 'state', 'descriptiveScreen', 'esc', 'safeUrl', 'descriptiveBlockHtml', 'descriptiveMenuButtons', 'endBar', 'scrollUp', 'publishDescriptive', 'bindFigures', 'bindEnd', 'bindDescriptiveNavigation', 'openFigureViewer', 'waitForPublishedDescriptive', 'showDescriptiveRevision', 'showDescriptivePending', showSrc + '\n; return showDescriptiveQuestion;');
   const bindWrapped = (...args) => { calls.push('bindFigures'); return bindFigures(...args); };
-  const show = make(app, fakeDocument, {}, null, (v) => String(v ?? ''), (u) => u || '', () => '', () => '', () => '', () => {}, () => { calls.push('publish'); return publishResult; }, bindWrapped, () => { calls.push('bindEnd'); }, () => { calls.push('bindDescriptiveNavigation'); }, () => {}, () => {}, () => {}, () => {});
+  const show = make(() => {}, app, fakeDocument, {}, null, (v) => String(v ?? ''), (u) => u || '', () => '', () => '', () => '', () => {}, () => { calls.push('publish'); return publishResult; }, bindWrapped, () => { calls.push('bindEnd'); }, () => { calls.push('bindDescriptiveNavigation'); }, () => {}, () => {}, () => {}, () => {});
   const q = { questionId: 'q1', sessionId: 'sess-1', shownAt: 2000, year: '2024', section: '', number: 1, layout: [] };
   show({ question: q, status: 'descriptiveQuestion' });
   assert.ok(app.innerHTML.includes('記述式'), 'the question screen is drawn');

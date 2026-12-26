@@ -271,7 +271,7 @@ export function descriptiveView(stored, sessionId, revealed = false, history) {
     } : {}),
     question: { kind: 'descriptive', gradingMode: 'none', questionId: stored.questionId,
       year: stored.year, section: stored.section, number: stored.number,
-      shownAt: stored.shownAt ?? null,
+      shownAt: stored.shownAt ?? null, ...(stored.shownRef ? { shownRef: stored.shownRef } : {}),
       ...(revealed ? {} : { text: cleanDescriptivePageFolios(stored.text), pages: stored.pages,
         layout: cleanDescriptiveLayout(stored.layout) }),
       sourceUrl: stored.sourceUrl,

@@ -638,6 +638,18 @@ a{color:inherit}
     if (bar && bar !== app) bar.hidden = true;
     fit();
   }
+  // 問を描いたことを、サーバーにも控える（択一・記述式とも、描く1か所から呼ぶ）。サーバーは取り出しただけの問を「見せた」とは扱わない。
+  // 画面は待たせない。番号が合うときだけ効くので、遅れて届いても二重に届いても、ほかの問には影響しない。
+  function markShown(view){
+    var ref = view.question.shownRef;
+    if (!ref || ref === state.markedRef) return; // 描き直しで同じ通知を繰り返さない
+    var args = { sessionId: state.sessionId, question: 'shown:' + ref };
+    var viaBridge = function(){ return rpc('tools/call', { name: 'nextQuestion', arguments: args }); };
+    var send = function(){ return ref === state.markedRef ? null : bridgeReady ? viaBridge() : window.openai && window.openai.callTool ? window.openai.callTool('nextQuestion', args) : ready.then(viaBridge); };
+    Promise.resolve().then(send).catch(send).catch(function(){
+      return new Promise(function(done){ setTimeout(done, 3000); }).then(send);
+    }).then(function(){ state.markedRef = ref; }).catch(function(){});
+  }
   async function callTool(name, args){
     var foreground = Date.now() - lastLocalInteractionAt < 1500 && name !== 'reportUiEvent';
     var labels = { submitAnswer:'解答を確認しています…', nextQuestion:'次の問題を準備しています…',
@@ -860,6 +872,7 @@ var manualRestoreInProgress = false;
     var copy = { ...data };
     // エンジンの読取結果につく一時的な表示属性は学習状態の変更ではない。
     delete copy.at; delete copy.restored;
+    if (copy.question) copy.question = { ...copy.question, shownRef: undefined };
     try { return JSON.stringify(copy); } catch(e) { return ''; }
   }
   // サーバーが正式な状態の正本。短期キャッシュは画面表示だけに使い、回答・採点を自動実行しない。
@@ -1482,7 +1495,10 @@ function restoreGuardAction(restored, displayedQuestion) {
             if (chosen.mode === 'auto') {
               try {
                 var lastSnapshot = await callTool('getStudySnapshot', { sessionId: state.sessionId || data.sessionId, resumeLast: true });
-                if (lastSnapshot && !lastSnapshot.error && lastSnapshot.resumedLast) {
+                // 登録済みの確認問題・その結果は、最後に見ていた画面そのもの。ここで出さないと
+                // 後ろの nextQuestion が「作成・登録」の画面へ戻してしまい、同じ問題を作り直すことになる。
+                if (lastSnapshot && !lastSnapshot.error && (lastSnapshot.resumedLast ||
+                    ['confirmation_question','confirmation_result','remediation_question'].includes(lastSnapshot.status))) {
                   currentStudyId = resumedStudyId; saveIds();
                   render(lastSnapshot);
                   return;
@@ -2226,7 +2242,7 @@ function restoreGuardAction(restored, displayedQuestion) {
     h += '<div class="row"><label><input type="checkbox" id="guess"> 勘で選んだ</label><button type="button" id="dk">分からない</button><button type="button" id="skip">スキップ</button></div><div class="row" id="decrow" style="display:none"><button type="button" id="decide">解答する</button></div><div id="answerProgress" class="notice" role="status" aria-live="polite" style="display:none"></div>';
     if (!isItpassQuestion(q)) h += questionPdfLink(q);
     (q.notices || []).forEach(function(t){ h += '<div class="notice">' + esc(t) + '</div>'; });
-    app.innerHTML = h;
+    app.innerHTML = h; markShown(data);
     // 未回答問を復元で保護した場合も、公式問を無理に回答せず学習を終了できる。
     // 通常画面は上部に過去問管理ボタンがあるので、ここでは終了ボタンだけを追加する。
     if (data.restored) app.insertAdjacentHTML('beforeend', endBar());
@@ -2766,7 +2782,7 @@ async function goDescriptiveNext(q){
     if (blocks) h += '<div class="row"><button id="showDescriptiveSolution">解答・解説を表示（AI参考解答）</button></div>';
     h += '<div class="notice">解説を依頼すると、この学習枠内にAI参考解説と操作ボタンを順に表示します。登録を確認できるまで未完了として扱います。</div>';
     h += descriptiveMenuButtons() + endBar();
-    app.innerHTML = h;
+    app.innerHTML = h; markShown(d);
     scrollUp(); bindFigures(); bindEnd(); bindDescriptiveNavigation(q);
     var answer = document.getElementById('showDescriptiveSolution');
     if (answer) answer.onclick = async function(){
@@ -4500,6 +4516,14 @@ function planFirstFieldIsDescriptive(plan) {
           render(saved);
           return;
         }
+        // チャットで別の問を指定した後などで、サーバーの「いまの問」が変わっている場合。
+        // 表示中の問は何度押しても採点できないので、いまの画面を出して学習を続けられるようにする。
+        if (r && r.error === 'QUESTION_BINDING_MISMATCH' && saved && !saved.error && saved.status &&
+            !(saved.status === 'question' && saved.question?.questionId === qid)) {
+          render(saved); if (saved.status === 'question') saveRecentView(saved);
+          app.insertAdjacentHTML('afterbegin', '<div class="notice" role="status">別の問題が選ばれていたため、いまの学習画面を表示しました。前の問題への回答は記録していません。</div>');
+          return;
+        }
         // 別問や不明な状態へ飛ばさず、この問の回答を保持する。
       } catch (readError) {}
       state.answered = false;
@@ -4632,7 +4656,8 @@ function planFirstFieldIsDescriptive(plan) {
     document.getElementById('explanationNext').onclick = async function(){
       this.disabled = true;
       try {
-        var out = state.next || await callTool('nextQuestion', { sessionId: state.sessionId });
+        var ahead = state.next?.question?.shownRef ? state.next : null;
+        var out = ahead || await callTool('nextQuestion', { sessionId: state.sessionId });
         if (!out || out.error || !['question','waiting','finished','remediation','sourceUnavailable'].includes(out.status)) throw new Error('NEXT_UNAVAILABLE');
         state.next = null; render(out);
       } catch(e) { var b = document.getElementById('explanationNext'); if(b) b.disabled = false; }
@@ -4709,8 +4734,9 @@ function planFirstFieldIsDescriptive(plan) {
       try {
         // prefetchの応答も公式エンジンの出題結果だけを利用する。
         // 古い採点対象と同一問なら明示的に取得し直し、前問への逆戻りを防ぐ。
+        // 番号の無い古い記録は、控えができないので取得し直す。
         var n = state.next;
-        if (!n || n.status !== 'question' ||
+        if (!n || n.status !== 'question' || !n.question?.shownRef ||
             n.question?.questionId === q.questionId) {
           n = await callTool('nextQuestion', { sessionId: state.sessionId });
         }
