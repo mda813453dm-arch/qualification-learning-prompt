@@ -714,6 +714,17 @@ async function inOrder(id, work) {
   try { return await mine; } finally { if (queues.get(id) === mine) queues.delete(id); }
 }
 
+/**
+ * 想定外の失敗の記録。例外の文には、保存先の名前（画面番号を含む）や学習内容の一部が入ることがあるので、文は残さない。
+ * 残すのは、決まった種類・番号と、このエンジンのどの行で起きたかだけ
+ */
+function logUnexpected(tool, step, e) {
+  const type = [TypeError, SyntaxError, RangeError, ReferenceError].find((T) => e instanceof T)?.name ?? (e instanceof Error ? 'Error' : 'OTHER');
+  const code = Number.isInteger(e?.code) || /^E[A-Z]{2,15}$/.test(e?.code) ? String(e.code) : undefined;
+  const at = [...String(e?.stack ?? '').matchAll(/\/src\/((?:text-host|text-view|claude-host|mcp|app|gcp-store)\.js:\d+):\d+\)?$/gm)].slice(0, 4).map((m) => m[1]);
+  console.error(JSON.stringify({ event: 'text-host-unexpected', tool, step, type, code, at }));
+}
+
 const LOST = '【AIへ】画面番号を確認できませんでした。利用者に「引継ぎIDがあれば送ってください。無ければ、資格名を言うと新しく始められます」と伝えてください。学習の記録は消えていません。';
 const say = (text, isError = false) => ({ ...(isError ? { isError: true } : {}), content: [{ type: 'text', text }] });
 
@@ -791,13 +802,13 @@ async function run(name, args, { store, call }) {
       return await register(study, args, show);
     } catch (e) {
       if (e instanceof Refuse) return stay(e.message);
-      if (!(e instanceof EngineError)) { console.error('[text-host]', name, ctx.step, e?.stack ?? e); return stay(explainError({ message: '' })); }
+      if (!(e instanceof EngineError)) { logUnexpected(name, ctx.step, e); return stay(explainError({ message: '' })); }
       if (e.message === 'SESSION_NOT_FOUND') {
         const kept = await load();
         return !kept.studyId && kept.draft && acting ? replayPlan(kept, acting, args, { call, show, stay }) : reopenExpired(kept, args, { call, show });
       }
       if (name.startsWith('save')) return stay(`登録できませんでした：${typeof e.body?.hint === 'string' ? e.body.hint : e.message}`, true);
-      if (!MESSAGES[e.message]) console.log(JSON.stringify({ event: 'text-host-refused', tool: name, step: ctx.step, act: acting, error: e.message }));
+      if (!MESSAGES[e.message]) console.log(JSON.stringify({ event: 'text-host-refused', tool: name, step: ctx.step, act: acting, error: /^[A-Z][A-Z0-9_]{1,60}$/.test(e.message) ? e.message : 'OTHER' }));
       return stay(explainError(e));
     }
   });

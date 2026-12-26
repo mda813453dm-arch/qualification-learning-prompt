@@ -263,3 +263,28 @@ test('/ai：図の絵の元データ（SVG）は出さず、公式の図のリ�
   const t = questionText({ question: { screen: '■2025年度 問1\n\n問題の文\n\n<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>\n\n▶ 図が見えにくいときは：[図を開く（公式PDFの図）](https://engine.test/v1/figure/a.png)\n\n1　あ' } });
   assert.ok(!/<svg|<path/.test(t)); assert.match(t, /\[図を開く（公式PDFの図）\]\(https:/); assert.match(t, /問題の文/);
 });
+
+test('/ai：想定外の失敗の記録に、画面番号・引継ぎID・学習内容・鍵を残さない', async () => {
+  const env = await makeEnv(), chat = new Chat(env); await chat.toQuestion();
+  const { learnerId } = await chat.state(), screen = chat.no.split('.')[0], q = chat.qid, seen = chat.no;
+  const secret = `${learnerId} ${hostKey(TOKEN, 'ai')} ${TOKEN}`, put = env.STORE.put.bind(env.STORE);
+  const failures = [
+    (k) => Object.assign(new Error(`5 NOT_FOUND: projects/p/databases/(default)/documents/qlp/${encodeURIComponent(k)} ${secret}`), { code: 5 }),
+    () => { try { JSON.parse(`${q}の本文`); } catch (e) { return e; } },
+    () => Object.assign(new Error(`失敗\n    at src/${learnerId}.js:1:1`), { name: secret, code: secret }),
+    () => `${secret} ${q}`,
+  ];
+  const lines = [], real = {};
+  for (const m of ['log', 'info', 'warn', 'error']) { real[m] = console[m]; console[m] = (...a) => lines.push(a.map((x) => (x instanceof Error ? x.stack : String(x))).join(' ')); }
+  try {
+    for (const make of failures) {
+      env.STORE.put = async (k, ...rest) => { if (k.startsWith('textview/')) throw make(k); return put(k, ...rest); };
+      await chat.call('openQuestion', { screen: seen, question: '2024年度 午後の部 問3' });
+      assert.match(chat.view, /■/, '元の画面を見せる'); assert.equal(chat.no, seen);
+    }
+  } finally { Object.assign(console, real); env.STORE.put = put; }
+  const own = lines.filter((l) => /text-host/.test(l));
+  assert.equal(own.length, failures.length);
+  for (const l of own) for (const bad of [screen, learnerId, TOKEN, hostKey(TOKEN, 'ai'), q, '本文', 'qlp/']) assert.ok(!l.includes(bad), `記録に出ている：${l}`);
+  assert.match(own[0], /"code":"5"/); assert.match(own[1], /"type":"SyntaxError"/); assert.match(own[0], /text-host\.js:\d+/);
+});
