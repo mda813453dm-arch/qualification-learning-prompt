@@ -150,3 +150,19 @@ test('qlpOnUserAction keeps a tall document non-natural when the visible frame i
   vm.runInContext("qlpOnUserAction({ type: 'click', target: radio });", sandbox);
   assert.equal(sandbox.qlpTapNatural, false);
 });
+
+test('qlpOnUserAction uses the device screen height when the frame itself is fully visible', () => {
+  const radio = { tagName: 'BUTTON', parentNode: null, getBoundingClientRect: () => ({ top: 41000 }) };
+  const sandbox = {
+    qlpUserActionAt: 0, qlpActionVisibleTop: null, qlpVisibleTop: 0,
+    qlpTapTop: null, qlpTapNatural: false, qlpTapAnswerRadio: false, qlpTapActionAt: 0,
+    qlpVisibleHeight: 41506, qlpLastVisibleEntry: null, radio,
+    window: { scrollY: 0, innerHeight: 41506, screen: { height: 844 } },
+    document: { documentElement: { scrollHeight: 41520 } },
+    Date,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(extractFunction('qlpOnUserAction'), sandbox);
+  vm.runInContext("qlpOnUserAction({ type: 'click', target: radio });", sandbox);
+  assert.equal(sandbox.qlpTapNatural, true);
+});

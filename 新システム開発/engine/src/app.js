@@ -1743,24 +1743,39 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
 // the screen the learner was looking at unless it was only prefetched in the
 // background after grading; a graded choice whose AI explanation was shown is
 // the published menu, whose frame id is remapped to the current session so
-// its buttons work in the new frame.
+// its buttons work in the new frame. When the graded choice screen itself is
+// the newest, null is returned and restoreStudyView draws it as before.
+// Real records carry presentedAt (question), gradedAt (history) and
+// publishedAt (explanation; its text is in menu.body), not shownAt/body.
 async function lastShownStudyView(env, id, state, now) {
+  const at = (...v) => Math.max(0, ...v.map((x) => Number(x) || 0));
   const candidates = [];
   const desc = state.descriptiveCurrent;
   if (desc?.questionId && await studyStartedInThisChat(env, state.learnerId)) {
-    candidates.push({ shownAt: Number(desc.shownAt || 0), view: descriptiveView(desc, id, !!desc.revealedAt, await currentStudyDescriptiveHistory(env, state)) });
+    candidates.push({ shownAt: at(desc.shownAt, desc.revealedAt, desc.explanationUpdatedAt),
+      view: async () => descriptiveView(desc, id, !!desc.revealedAt, await currentStudyDescriptiveHistory(env, state)) });
+  }
+  const graded = state.lastExplanation?.grade;
+  if (graded?.questionId && !graded.skipped) {
+    candidates.push({ shownAt: at(state.history?.[graded.questionId]?.gradedAt), view: async () => null });
   }
   const published = state.publishedExplanation;
-  if (published?.questionId && published.body && published.menu?.kind === 'next' && state.lastExplanation?.grade?.questionId === published.questionId) {
-    candidates.push({ shownAt: Number(published.shownAt || state.lastExplanation?.shownAt || 0), view: { status: 'menu', menu: { ...published.menu, sessionId: id }, explanationId: published.questionId } });
+  if (published?.questionId && (published.menu?.body || published.body) && published.menu?.kind === 'next' && graded?.questionId === published.questionId) {
+    candidates.push({ shownAt: at(published.shownAt, published.publishedAt, state.lastExplanation?.shownAt), view: async () => {
+      const studyId = state.learnerId ? await env.STORE.get(lastStudyKey(state.learnerId)) : null;
+      const menu = { ...published.menu, sessionId: id, ...(studyId ? { studyId } : {}) };
+      // Keep the saved binding in step, so a later reload shows the same screen.
+      await saveSession(env, id, { ...state, publishedExplanation: { ...published, menu } }, now);
+      return { status: 'menu', menu, explanationId: published.questionId, explanationQuestionId: published.questionId };
+    } });
   }
   const cur = state.current;
   if (cur?.questionId && !cur.grade && cur.prefetched !== true) {
-    candidates.push({ shownAt: Number(cur.shownAt || 0), view: await redisplayView(env, id, state, now) });
+    candidates.push({ shownAt: at(cur.shownAt, cur.presentedAt), view: () => redisplayView(env, id, state, now) });
   }
   if (!candidates.length) return null;
   candidates.sort((a, b) => b.shownAt - a.shownAt);
-  return candidates[0].view;
+  return candidates[0].view();
 }
 async function restoreStudyView(env, id, state, now, opts = {}) {
   const cat = Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId) ?? CATALOG[state.qualificationId];
@@ -2551,8 +2566,14 @@ const formatDist = formatPref === 'any' && Array.isArray(formatDistRaw) ? [...fo
         }
       } catch { /* 期限切れの新セッションなら既存の学習状態を使う */ }
     }
-    if (state.descriptiveCurrent && await studyStartedInThisChat(env, state.learnerId))
-      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)), restored: true, ...(resumeLast ? { resumedLast: true } : {}) });
+    // A handover resume compares every screen by time first; an older descriptive question must not win by default.
+    if (resumeLast && !state.remediation?.required && !state.confirmation && state.aiDiag?.status !== 'running' &&
+        await studyStartedInThisChat(env, state.learnerId)) {
+      const lastShown = await lastShownStudyView(env, id, state, now);
+      if (lastShown) return json(200, { sessionId: id, learnerId: state.learnerId, studyId: await env.STORE.get(lastStudyKey(state.learnerId)), ...lastShown, restored: true, resumedLast: true });
+    }
+    if (!resumeLast && state.descriptiveCurrent && await studyStartedInThisChat(env, state.learnerId))
+      return json(200, { ...descriptiveView(state.descriptiveCurrent, id, !!state.descriptiveCurrent.revealedAt, await currentStudyDescriptiveHistory(env, state)), restored: true });
     return json(200, { ...await restoreStudyView(env, id, state, now, { resumeLast }), restored: true });
   }
 

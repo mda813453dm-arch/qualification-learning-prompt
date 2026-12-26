@@ -5062,7 +5062,10 @@ var QLP_TAP_PLACE_OFFSET = 160;
      qlpTapTop = qlpTapRect.top + (window.scrollY || 0);
      var qlpTapDocH = (document && document.documentElement && typeof document.documentElement.scrollHeight === 'number') ? document.documentElement.scrollHeight : -1;
      var qlpTapWinH = (window && typeof window.innerHeight === 'number') ? window.innerHeight : -1;
-     qlpTapNatural = (qlpTapDocH > 0 && qlpTapWinH > 0 && Math.abs(qlpTapDocH - qlpTapWinH) <= 2) || (qlpTapWinH > 0 && typeof qlpVisibleHeight === 'number' && qlpVisibleHeight > qlpTapWinH * 1.5);
+     // Compare with the device screen: the visible height measured inside the frame
+     // can never exceed the frame's own innerHeight, so innerHeight * 1.5 never matches.
+     var qlpTapScreenH = (window && window.screen && Number(window.screen.height)) || qlpTapWinH;
+     qlpTapNatural = (qlpTapDocH > 0 && qlpTapWinH > 0 && Math.abs(qlpTapDocH - qlpTapWinH) <= 2) || (qlpTapScreenH > 0 && typeof qlpVisibleHeight === 'number' && qlpVisibleHeight > qlpTapScreenH * 1.5);
      var qlpTapNode = qlpTapTarget;
      while (qlpTapNode) {
       if (qlpTapNode.tagName === 'INPUT' && qlpTapNode.type === 'radio') { qlpTapAnswerRadio = true; break; }
