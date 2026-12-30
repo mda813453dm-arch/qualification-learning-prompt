@@ -25,6 +25,8 @@ export const DESCRIPTIVE_FILES = Object.freeze({
   2024: { '午前の部': '001427201', '午後の部': '001427202' },
   2025: { '午前の部': '001450010', '午後の部': '001450011' },
 });
+/** 記述式の原本がある年度（新しい順） */
+export const DESCRIPTIVE_YEARS = Object.freeze([...new Set([...Object.keys(DESCRIPTIVE_FILES), ...Object.keys(SCANNED_DESCRIPTIVE_FILES)].map(Number))].sort((a, b) => b - a));
 /** その年度の記述式の原本を持っているか（問・区分の組合せは見ない） */
 export function descriptiveYearSupported(year) {
   return Number.isInteger(year) && !!(DESCRIPTIVE_FILES[year] || SCANNED_DESCRIPTIVE_FILES[year]);

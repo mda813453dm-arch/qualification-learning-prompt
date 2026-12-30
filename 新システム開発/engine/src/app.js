@@ -26,7 +26,7 @@ import { IngestError, ingestOne, readJob, staleSources, startJob, stepJob, withN
 import { awaitUpload, httpParser, renderPages, renderDescriptive, uploadedParse } from './parser-client.js';
 import { descriptiveSpec, descriptiveYearSupported, requestedDescriptive, descriptiveView, validateDescriptiveExplanation, validateDescriptiveAnswerSummary,
   validateDescriptiveProvidedReference, descriptiveProvidedReference, hasPublishableDescriptiveExplanation,
-  cleanDescriptivePageFolios, cleanDescriptiveLayout } from './descriptive.js';
+  cleanDescriptivePageFolios, cleanDescriptiveLayout, DESCRIPTIVE_YEARS } from './descriptive.js';
 import { handleRpc } from './mcp.js';
 import { handleClaudeRpc } from './claude-host.js';
 import { UI_CALL_TOOL } from './widget-claude.js';
@@ -430,16 +430,30 @@ function studyFieldOrder(state, cat) {
     ordered.every((f) => fields.includes(f)) && new Set(ordered).size === fields.length ? ordered : fields;
 }
 
+// 記述式の分野は、択一の問題データではなく公式原本から開く（openDescriptive）。分野と問番号の対応（土地家屋調査士だけ）。
+const DESCRIPTIVE_FIELD_NUMBER = Object.freeze({ l2: 11, l4: 21, l5: 22 });
+const descriptiveNumberOf = (state, fid) => state.qualificationId === 'land_surveyor' ? DESCRIPTIVE_FIELD_NUMBER[fid] ?? null : null;
+/** 分野を選んで記述式へ進むときの問。進行中の学習でまだ見ていない新しい年度から出し、全部見ていれば最新年度へ戻る。 */
+async function descriptiveForField(env, state, number) {
+  const section = number === 11 ? '午前の部' : '午後の部', pins = catalogFor(state.qualificationId)?.officialPdfPins;
+  const all = DESCRIPTIVE_YEARS.filter((year) => descriptiveSpec(year, section, number, pins));
+  const seen = Object.values(await currentStudyDescriptiveHistory(env, state));
+  const year = all.find((y) => !seen.some((h) => h.year === y && h.number === number)) ?? all[0];
+  return year ? { year, section, number } : null;
+}
 /**
  * 採点後の「問題分野を選択」に出す分野の一覧（全資格共通・読取専用）。
  * studyFieldOrder（免除後の正式分野・学習計画順）に、nextView の分野指定と同じ条件
  * （形式不明・記述式・スキップ済みを除く）で出題できる問題があるかを付ける。
  * 出題・採点・学習記録には触れない。画面はこの一覧の fieldName を nextQuestion({fieldName}) に渡す。
+ * items が null なら、まだ問題データを確かめていない（再開した直後など）。無いとは言わない。
  */
 function fieldJumpChoices(state, cat, items = []) {
   const pref = state.plan?.questionPreference ?? 'any';
   const strict = state.plan?.questionPreferenceScope === 'all';
   return studyFieldOrder(state, cat).map((fid) => {
+    if (descriptiveNumberOf(state, fid)) return { fieldName: cat?.fields?.[fid] ?? fid, available: pref !== 'multiple_choice' };
+    if (!items) return { fieldName: cat?.fields?.[fid] ?? fid, available: true };
     const pool = items.filter((x) => x?.packet?.fieldId === fid &&
       x.packet.questionType !== 'unknown' && x.packet.questionType !== 'descriptive' &&
       !(state.skipped ?? []).some((v) => v.questionId === x.packet.questionId));
@@ -454,7 +468,7 @@ async function fieldJumpFor(env, state, now, { items = null, gradedQuestionId = 
   let pool = items;
   if (!pool) {
     const job = await readJob(env.STORE, sessionJobId(state)).catch(() => null);
-    pool = job ? withoutExempt(state, await availablePackets(env.STORE, job, now).catch(() => [])) : [];
+    pool = job ? withoutExempt(state, await availablePackets(env.STORE, job, now).catch(() => [])) : null;
   }
   const choices = fieldJumpChoices(state, cat, pool);
   return choices.length ? { choices, ...(gradedQuestionId ? { gradedQuestionId } : {}) } : null;
@@ -1559,6 +1573,15 @@ async function nextView(env, id, state0, now, { prefetched = false, want: want0 
       position: state.confirmation.count + 1, total: 3,
       ...(state.confirmation?.confirmationRef ? {confirmationRef: state.confirmation.confirmationRef} : {}),
       notice: 'この分野の確認問題3問が終了していません。確認問題の画面で続けてください。' };
+  }
+  // 記述式の分野を選んだときは、公式原本から記述式を開く。学習の開始前・補強・解説・確認問題の途中は、択一と同じく上で断っている
+  const fieldDescriptive = selectedFieldId ? descriptiveNumberOf(state, selectedFieldId) : null;
+  if (fieldDescriptive) {
+    if (state.plan?.questionPreference === 'multiple_choice') return { status: 'formatUnavailable', sessionId: id,
+      questionPreference: 'multiple_choice', descriptiveAvailable: true,
+      notice: '学習計画が「択一のみ」のため、記述式は出題しません。別形式へ自動では切り替えません。' };
+    const target = await descriptiveForField(env, state, fieldDescriptive);
+    if (target) return openDescriptive(env, id, state, now, target);
   }
   const cat = Object.values(CATALOG).find((c) => c.qualificationId === state.qualificationId);
   if (cat?.overviewOnly) {

@@ -72,7 +72,8 @@ const HELPERS = `  // v200: 解答表示後の「問題分野を選択」。一�
             release('確認問題の途中のため、分野を移動できません。確認問題の画面から続けてください。'); return;
           }
         }
-        if (typeof opts.prepare === 'function') await opts.prepare(choice.fieldName, sid);
+        var descNo = descriptiveScopeNumber(choice.fieldName); // 記述式の分野なら問番号（11・21・22）
+        if (typeof opts.prepare === 'function' && !descNo) await opts.prepare(choice.fieldName, sid);
         var r = await callTool('nextQuestion', { sessionId: sid, fieldName: choice.fieldName });
         if (!sel.isConnected) { fieldJumpBusy = false; return; }
         if (r && /^(fieldExhausted|formatUnavailable|topicUnavailable|no_matching_review)$/.test(String(r.status || ''))) {
@@ -84,6 +85,8 @@ const HELPERS = `  // v200: 解答表示後の「問題分野を選択」。一�
           if (!r.question || r.question.fieldName !== choice.fieldName ||
               (graded && r.question.questionId === graded && r.question.kind !== 'review'))
             throw new Error('FIELD_JUMP_MISMATCH');
+        } else if (descNo && r.status === 'descriptiveQuestion') {
+          if (!r.question || Number(r.question.number) !== descNo) throw new Error('FIELD_JUMP_MISMATCH');
         } else if (['remediation','waiting','sourceUnavailable','confirmation_pending'].indexOf(r.status) < 0) {
           throw new Error('FIELD_JUMP_FAILED');
         }

@@ -597,6 +597,7 @@ const ACTS = {
     const r = await s.must('nextQuestion', { sessionId: s.sid, fieldName: p.field });
     if (['fieldExhausted', 'formatUnavailable', 'topicUnavailable', 'no_matching_review'].includes(r.status)) throw new Refuse(r.notice || `「${p.field}」には出題できる問題がありません。ほかの分野を選んでください。`);
     if (r.status === 'question' && (r.question?.fieldName !== p.field || (p.graded && r.question.questionId === p.graded && r.question.kind !== 'review'))) throw new EngineError({ error: 'FIELD_JUMP_MISMATCH' });
+    if (r.status === 'descriptiveQuestion' && r.question?.number !== V.descriptiveScopeNumber(p.field)) throw new EngineError({ error: 'FIELD_JUMP_MISMATCH' });
     s.ctx.next = null;
     return s.view(r, { itemAsked: true });
   },
