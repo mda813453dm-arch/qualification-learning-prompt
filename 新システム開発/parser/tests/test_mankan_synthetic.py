@@ -36,7 +36,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(a[50], 3)
 
     def test_special(self):
-        self.assertEqual(mankan.parse_answers(answer_pdf(special="全員正解"))[30], ANSWER_SPECIAL)
+        self.assertEqual(mankan.parse_answers(answer_pdf(special="全員正解"))[30], "all")
 
     def test_year(self):
         mankan.check_year(answer_pdf(), 2025)

@@ -692,6 +692,10 @@ async function validateDescriptiveOpen(env, state, requested) {
   return spec;
 }
 
+// 記述式の図・表の切り出し方を直したら上げる。版の違う控えは使わず、次に開いたときに記述式だけを読み直す
+// （PARSER_VERSION を上げると、択一を含む全資格の読み直しになるため分けている）。
+export const DESCRIPTIVE_LAYOUT_REV = 2;
+
 function descriptiveParsedCacheKey(spec) {
   return `descriptive-parsed/${spec.sha}/${spec.number}`;
 }
@@ -708,7 +712,7 @@ async function readCachedDescriptiveParsed(store, spec, parserVersion) {
     const cached = await store.get(descriptiveParsedCacheKey(spec), 'json');
     if (!cached || cached.sha256 !== spec.sha || cached.number !== spec.number ||
       cached.year !== spec.year || cached.section !== spec.section ||
-      cached.parserVersion !== parserVersion ||
+      cached.parserVersion !== parserVersion || cached.layoutRev !== DESCRIPTIVE_LAYOUT_REV ||
       !Array.isArray(cached.pageNumbers) || !cached.pageNumbers.length ||
       typeof cached.text !== 'string' || !Array.isArray(cached.layout)) return null;
     const pages = {};
@@ -734,7 +738,7 @@ async function readCachedDescriptiveParsed(store, spec, parserVersion) {
 async function writeCachedDescriptiveParsed(store, spec, parserVersion, parsed) {
   try {
     await store.put(descriptiveParsedCacheKey(spec), JSON.stringify({
-      parserVersion, sha256: spec.sha, year: spec.year, section: spec.section,
+      parserVersion, layoutRev: DESCRIPTIVE_LAYOUT_REV, sha256: spec.sha, year: spec.year, section: spec.section,
       number: spec.number, pageNumbers: parsed.pageNumbers, text: parsed.text, layout: parsed.layout,
     }), { expirationTtl: SESSION_TTL_S });
   } catch {

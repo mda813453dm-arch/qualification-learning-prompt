@@ -174,8 +174,31 @@ def _ink_box(page, box):
     return (tight + (-FIG_MARGIN, -FIG_MARGIN, FIG_MARGIN, FIG_MARGIN)) & box
 
 
-def page_layout(doc, nums):
+def _is_misread_diagram(page, table):
+    """表検出が図面の線を罫線と読み違えた「表」か（2021年度 午前 問11の見取図）。
+
+    行か列が2つに満たず表として出せないものだけを対象にし、斜めの線が2本以上あれば図とみなす。
+    読める表（斜線を引いた欄を含む）は対象にしない。
+    """
+    import fitz
+
+    rows = [r for r in table.extract() if any(_clean_cell(c) for c in r)]
+    if len(rows) >= 2 and max(len(r) for r in rows) >= 2:
+        return False
+    box = fitz.Rect(table.bbox)
+    diagonal = 0
+    for d in page.get_drawings():
+        for item in d["items"]:
+            if item[0] == "l" and abs(item[1].x - item[2].x) > 6 and abs(item[1].y - item[2].y) > 6 \
+                    and box.contains(item[1]) and box.contains(item[2]):
+                diagonal += 1
+    return diagonal >= 2
+
+
+def page_layout(doc, nums, *, misread_diagrams_as_figures=False):
     """ページの表（行と列の文字）と、図（線や画像のまとまり）の位置を返す。
+
+    misread_diagrams_as_figures: 表と読み違えた図面を図として返す（記述式だけで使う。択一の結果は変えない）。
 
     表は PyMuPDF の表検出で読む。次のページの先頭に同じ列数の表が続くときは、ひとつの表につなぐ。
     図は、表の外にある線と画像を近いものどうしでまとめ、小さすぎるものを除いた範囲。
@@ -190,6 +213,8 @@ def page_layout(doc, nums):
             found = page.find_tables().tables
         except Exception:  # noqa: BLE001
             found = []
+        if misread_diagrams_as_figures:
+            found = [t for t in found if not _is_misread_diagram(page, t)]
         tboxes = [fitz.Rect(t.bbox) for t in found]
         blocks = [b for b in page.get_text("blocks") if b[4].strip()]
         prev_bottom = 0

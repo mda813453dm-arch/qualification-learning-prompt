@@ -38,13 +38,13 @@ def parse_questions(doc):
     for k, (start, number) in enumerate(starts):
         body=lines[start:(starts[k+1][0] if k+1<len(starts) else len(lines))]
         choices=[]
-        starts=[]
+        option_starts=[]  # 問の開始位置 starts を上書きしない（上書きすると2問目以降で必ず落ちる）
         for j, (_, t, _, _) in enumerate(body[1:], 1):
             match=_OPTION.match(t)
             if match:
                 label=int(match[1]) if match[1] else _MARKS.index(match[2])+1
                 choices.append(label)
-                starts.append(j)
+                option_starts.append(j)
         # Numerically consistent, contiguous option labels only. Refuse guessed count.
         if not (2 <= len(choices) <= 10 and choices == list(range(1,len(choices)+1))):
             continue
@@ -60,11 +60,11 @@ def parse_questions(doc):
         # 問号・連続する選択肢番号は本文の根拠にはならない。全選択肢の本文が
         # 存在し、本文も取得できた問だけ text にする。図表が埋め込まれた問は
         # 画像を保持して原本照合待ちとする（文字の誤欠落を隠さない）。
-        stem_lines=[_HEADING.sub('',body[0][1],count=1).strip()] + [r[1] for r in body[1:starts[0]]]
+        stem_lines=[_HEADING.sub('',body[0][1],count=1).strip()] + [r[1] for r in body[1:option_starts[0]]]
         stem=clean_text('\n'.join(stem_lines))
         option_text=[]
-        for i, begin in enumerate(starts):
-            stop=starts[i+1] if i+1<len(starts) else len(body)
+        for i, begin in enumerate(option_starts):
+            stop=option_starts[i+1] if i+1<len(option_starts) else len(body)
             first=_OPTION.sub('',body[begin][1],count=1).strip()
             option_text.append(clean_text('\n'.join([first]+[r[1] for r in body[begin+1:stop]])))
         has_visual=False

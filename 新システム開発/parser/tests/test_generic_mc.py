@@ -44,3 +44,30 @@ def test_missing_answer_and_heading_rejected():
         generic_mc.parse_answers([Page(text="正答欄なし")])
     with pytest.raises(ParseError, match="GENERIC_QUESTION_HEADINGS_NOT_FOUND"):
         generic_mc.parse_questions([Page([block("問題なし", 40)])])
+
+def test_multi_question_pdf_bytes_through_cli(tmp_path):
+    """実PDFの形で、2問以上・ページまたぎ・選択肢不備の問を通しで読む（1問だけの試験では落ちなかった）。"""
+    import fitz
+    from qlp_parser.cli import run
+    from qlp_parser.core import PdfSource
+    def pdf(name, pages):
+        doc = fitz.open()
+        for rows in pages:
+            page = doc.new_page()
+            for i, row in enumerate(rows):
+                page.insert_text((50, 60 + i * 24), row, fontname="japan", fontsize=11)
+        path = tmp_path / name
+        doc.save(path)
+        return str(path)
+    question = pdf("q.pdf", [
+        ["問1 正しいものを選べ", "1. あいう", "2. かきく", "3. さしす",
+         "問2 選択肢が欠けた問", "1. たちつ", "3. なにぬ",
+         "問3 ページをまたぐ問", "1. はひふ"],
+        ["2. まみむ", "3. やゆよ", "問4 最後の問", "1. らりる", "2. わをん"]])
+    answer = pdf("a.pdf", [["問1 2", "問2 1", "問3 3", "問4 1"]])
+    raw = generic_mc.parse_questions(fitz.open(question))
+    assert [(q.number, q.pages, len(q.choices)) for q in raw] == [(1, [1], 3), (3, [1, 2], 3), (4, [2], 2)]
+    assert raw[1].choices == ["はひふ", "まみむ", "やゆよ"]
+    source = lambda path: PdfSource(url="", data=open(path, "rb").read())
+    out = run("generic_mc", 2025, source(question), source(answer), qualification_id="q001", section="main")
+    assert [(p["questionNumber"], p["correctAnswer"]) for p in out["packets"]] == [(1, 2), (3, 3), (4, 1)]

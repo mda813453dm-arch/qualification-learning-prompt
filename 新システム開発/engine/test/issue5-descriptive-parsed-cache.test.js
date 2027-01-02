@@ -67,3 +67,17 @@ test('a parser version change busts the saved descriptive parse', async () => {
   assert.equal(calls(), 2);
   assert.equal(figureUrl(again, sha), `https://example.invalid/v1/diagram/${sha}/21/f1.png`);
 });
+
+test('a saved parse from before the layout revision is parsed again once', async () => {
+  const { sha, store, env, spec, requested, calls } = await setup();
+  await openDescriptive(env, 'sess-cache-3', {}, 1000, requested, spec);
+  assert.equal(calls(), 1);
+  const key = `descriptive-parsed/${sha}/21`;
+  const { layoutRev, ...old } = await store.get(key, 'json');
+  assert.equal(typeof layoutRev, 'number');
+  await store.put(key, JSON.stringify(old));
+  await openDescriptive(env, 'sess-cache-3', {}, 2000, requested, spec);
+  assert.equal(calls(), 2);
+  await openDescriptive(env, 'sess-cache-3', {}, 3000, requested, spec);
+  assert.equal(calls(), 2);
+});

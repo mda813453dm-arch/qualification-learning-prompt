@@ -27,6 +27,18 @@ class DescriptiveTest(unittest.TestCase):
         self.assertEqual(find_descriptive_pages(doc, "午後の部", 21), [2, 3])
         self.assertEqual(find_descriptive_pages(doc, "午後の部", 22), [4, 5])
 
+    def test_function_table_inside_the_question_does_not_cut_the_rest(self):
+        # 2017年度 午後 問21：注の続きと【三角関数真数表】が同じページにあり、その後に資料が続く
+        table = "9 訂正をしたときは明確に記載すること。\n【三角関数真数表】\n角度 sin cos tan\n6°43′43″ 0.11716 0.99311 0.11797"
+        doc = self.sample("午後の部", ["第21問", "問2", table, "調査及び測量の結果", "測量によって得られた座標値", "第22問"])
+        self.assertEqual(find_descriptive_pages(doc, "午後の部", 21), [1, 2, 3, 4, 5])
+
+    def test_appendix_function_tables_still_end_the_question(self):
+        for top in ("関    数    表\n平 方 根 三 角 関 数\n度 sin cos tan", "度 sin cos tan\n0 0.0000 1.0000 0.0000",
+                    "角度 sin cos tan\n1 0.0175 0.9998 0.0175"):
+            doc = self.sample("午前の部", ["第11問", "見取図", top, "記入例"])
+            self.assertEqual(find_descriptive_pages(doc, "午前の部", 11), [1, 2], top)
+
     def test_split_centered_pdf_page_numbers_are_not_displayed(self):
         doc = fitz.open()
         page = doc.new_page(width=595, height=842)

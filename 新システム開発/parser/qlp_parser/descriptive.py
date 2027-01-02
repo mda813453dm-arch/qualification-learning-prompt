@@ -14,13 +14,73 @@ from .scanned_descriptive import SCANNED_DESCRIPTIVE
 MAX_DESCRIPTIVE_PAGES = 12
 HEADER = re.compile(r"^第\s*(\d{1,2})\s*問(?:\s|$)")
 APPENDIX = re.compile(r"^(?:付録|附録|関数表|三角関数表|答案用紙|解答用紙|三角関数値表|数表)")
+FUNCTION_TABLE_TOP = re.compile(r"^(?:関数表|平方根|三角関数|角?度|sin)", re.I)
 FOOTER = re.compile(r"^[\-─‐ー－]*\s*[（(]\s*\d+\s*[）)]\s*[\-─‐ー－]*$")
 FOOTER_FRAGMENT = re.compile(r"^[()\d\-─‐ー－]+$")
+EMPTY_FOLIO = re.compile(r"^[\-‐–—―─ー－]+\s*[（(]\s*[）)]\s*[\-‐–—―─ー－]+$")
 SPLIT_FOOTER = re.compile(r"^(?:[（(]\s*[）)]\s*\d{1,3}|[（(]\s*\d{1,3}\s*[）)])$")
 
 
 class DescriptiveError(ValueError):
     pass
+
+
+# 2017〜2021年度の冊子は、角度の記号を専用書体の英字・記号に割り当てている（原本の見た目は ′ ″ ∠ △）。
+# 書体名と字形名（plus は「+」）の組で決め、本文の l・m・+・i には触れない。原本の字形と1つずつ見比べたものだけを載せる。
+SYMBOL_FONTS = {
+    "MMaEtc-Regular": {"l": "\u2032", "m": "\u2033"},
+    "MMaExtra-Regular": {"plus": "\u2220", "i": "\u25b3"},
+}
+
+
+def _glyph_codes(doc, xref):
+    """書体の /Encoding の /Differences から、字形名 → 文字コード（冊子ごとに違う）。"""
+    kind, value = doc.xref_get_key(xref, "Encoding")
+    encoding = doc.xref_object(int(value.split()[0])) if kind == "xref" else value
+    found = re.search(r"/Differences\s*\[(.*?)\]", encoding, re.S)
+    codes, code = {}, None
+    for token in re.findall(r"/[^\s/\[\]]+|\d+", found.group(1) if found else ""):
+        if token[0] != "/":
+            code = int(token)
+        elif code is not None:
+            codes[token[1:]] = code
+            code += 1
+    return codes
+
+
+def _open_with_readable_symbols(pdf_bytes):
+    """記号書体の「文字としての読み」だけを直してPDFを開く。
+
+    メモリ上の写しの ToUnicode だけを足すので、字形・位置・ページ画像は変わらず、本文・表・照合のすべてに同じ読みが使われる。
+    """
+    import fitz
+
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    fonts = {f[0]: f[3].split("+")[-1] for i in range(len(doc)) for f in doc.get_page_fonts(i)}
+    changed = False
+    for xref, name in fonts.items():
+        symbols = SYMBOL_FONTS.get(name)
+        if not xref or not symbols:
+            continue
+        codes = _glyph_codes(doc, xref)
+        pairs = [(codes[glyph], ord(char)) for glyph, char in symbols.items() if glyph in codes]
+        if not pairs:
+            continue
+        rows = "\n".join(f"<{code:02X}> <{char:04X}>" for code, char in pairs)
+        cmap = doc.get_new_xref()
+        doc.update_object(cmap, "<<>>")
+        doc.update_stream(cmap, (
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+            "/CMapName /QLP-Symbols def\n/CMapType 2 def\n"
+            "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+            f"{len(pairs)} beginbfchar\n{rows}\nendbfchar\nendcmap\nend\nend\n").encode("ascii"))
+        doc.xref_set_key(xref, "ToUnicode", f"{cmap} 0 R")
+        changed = True
+    if not changed:
+        return doc
+    data = doc.tobytes()
+    doc.close()
+    return fitz.open(stream=data, filetype="pdf")
 
 
 def _norm(value):
@@ -98,18 +158,14 @@ def find_descriptive_pages(doc, section, number):
     for i in range(start, len(doc)):
         lines = _page_lines(doc[i])
         if i > start:
-            # 旧冊子では付録の計算表が「度 sin cos tan」等で始まる。
-            # 付録を第11問に混入させず、本文・数値表と別に扱う。
-            header = "".join(lines[:6]).lower().replace(" ", "")
-            if not lines or APPENDIX.match(lines[0]) or (
-                all(k in header for k in ("sin", "cos", "tan")) and
-                ("度" in header or "角度" in header)
-            ):
+            # 旧冊子の付録の関数表は、ページの先頭が「関数表」「平方根 三角関数」「度 sin cos tan」で始まる。
+            # 本文が続くページの途中にある【三角関数真数表】は問題の一部なので、先頭の行で見分ける
+            # （2017年度 午後 問21は、ここで打ち切って残り5ページを落としていた）。
+            if not lines or APPENDIX.match(lines[0]):
                 break
-            # 旧年度の関数表は見出しが「度 sin cos tan」で始まる。
-            # 問題の図とは無関係な付録を記述式の本文・表に混入させない。
-            header = "".join(lines[:8]).lower()
-            if "度" in header and all(w in header for w in ("sin", "cos", "tan")):
+            top = re.sub(r"\s+", "", lines[0])
+            header = re.sub(r"\s+", "", "".join(lines[:8])).lower()
+            if FUNCTION_TABLE_TOP.match(top) and all(k in header for k in ("sin", "cos", "tan")):
                 break
             match = next((HEADER.match(line) for line in lines[:3] if HEADER.match(line)), None)
             if match and int(match.group(1)) != number:
@@ -211,6 +267,24 @@ def _expand_figure_clip_to_whole_lines(page, clip):
                      min(page.rect.x1, x1), min(page.rect.y1, y1))
 
 
+def _empty_folio_boxes(page):
+    """「―（　）―」の枠と数字が別の行に分かれた、冊子のページ番号の位置。
+
+    2015・2018・2022・2023年度の冊子の形。文字の形だけでなく、ページ下端の中央にあることも条件にする。
+    """
+    import fitz
+
+    rect, found = page.rect, []
+    for block in page.get_text("dict").get("blocks", []):
+        for line in block.get("lines", []):
+            box = fitz.Rect(line["bbox"])
+            text = _norm("".join(sp.get("text", "") for sp in line.get("spans", [])))
+            if (EMPTY_FOLIO.fullmatch(text) and box.y0 > rect.y0 + rect.height * .9 and
+                    abs((box.x0 + box.x1) / 2 - (rect.x0 + rect.x1) / 2) < rect.width * .1):
+                found.append(box + (-2, -2, 2, 2))
+    return found
+
+
 def structured_descriptive(doc, nums):
     """PDF原本と座標領域を照合し、文章・表・図だけを独立した順序付きブロックにする。
 
@@ -220,7 +294,7 @@ def structured_descriptive(doc, nums):
     import fitz
     from .server import page_layout
 
-    tables, shapes = page_layout(doc, nums)
+    tables, shapes = page_layout(doc, nums, misread_diagrams_as_figures=True)
     blocks, images, omitted = [], {}, {}
     slots = []
     check_text = lambda v: re.sub(r"\s+", "", _norm(v)).replace("，", ",")
@@ -281,6 +355,7 @@ def structured_descriptive(doc, nums):
 
     for pg in nums:
         page = doc[pg-1]
+        folios = _empty_folio_boxes(page)
         for b in page.get_text("dict").get("blocks", []):
             lines = b.get("lines", [])
             if not lines:
@@ -295,6 +370,10 @@ def structured_descriptive(doc, nums):
                     continue
                 text = "".join(sp.get("text", "") for sp in line.get("spans", [])).strip()
                 if not text or FOOTER.fullmatch(_norm(text)) or _is_printed_page_number(text, box, page):
+                    continue
+                # 枠そのものと、枠の中に収まる数字だけを除く。
+                if any(folio.contains(box) for folio in folios) and (
+                        EMPTY_FOLIO.fullmatch(_norm(text)) or re.fullmatch(r"\d{1,3}", _norm(text))):
                     continue
                 clean_lines.append((box, text))
             if clean_lines:
@@ -431,7 +510,7 @@ def extract_descriptive(*, pdf_bytes, year, section, number, expected_sha):
     if expected_sha != known or hashlib.sha256(pdf_bytes).hexdigest() != known:
         raise DescriptiveError("DESCRIPTIVE_SHA_MISMATCH")
     try:
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        doc = _open_with_readable_symbols(pdf_bytes)
     except Exception as exc:
         raise DescriptiveError("DESCRIPTIVE_PDF_UNREADABLE") from exc
     if scanned_source:
